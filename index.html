@@ -35,8 +35,8 @@ input[type=text]:focus{outline:none;border-color:var(--acc)}
 #game{padding:0;background:#000}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
 #calib .cam{position:relative;border-radius:14px;overflow:hidden;background:#000;aspect-ratio:4/3;margin-top:10px}
-#calib video{width:100%;height:100%;object-fit:cover}
-#calib .aim{position:absolute;left:50%;top:50%;width:70px;height:70px;margin:-35px 0 0 -35px;border:3px solid #fff;border-radius:10px;box-shadow:0 0 0 2px #000}
+#calib video,#shirt video{width:100%;height:100%;object-fit:cover}
+#calib .aim,#shirt .aim{position:absolute;left:50%;top:50%;width:70px;height:70px;margin:-35px 0 0 -35px;border:3px solid #fff;border-radius:10px;box-shadow:0 0 0 2px #000}
 #calib .colors button{height:56px}
 .exit{position:fixed;top:max(10px,env(safe-area-inset-top));right:10px;z-index:5;background:rgba(0,0,0,.55);color:#fff;border:1px solid #555;border-radius:20px;padding:8px 14px;font-weight:700}
 .overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;background:rgba(0,0,0,.8);z-index:6;text-align:center;padding:20px}
@@ -60,11 +60,16 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
   <label>Cómo detecta al otro jugador</label>
   <div class="modes" id="modePick">
     <button type="button" data-m="color">Hojas de color<small>Hasta 6 jugadores</small></button>
-    <button type="button" data-m="persona">Detectar persona<small>Sin hojas · solo 2 jugadores</small></button>
+    <button type="button" data-m="persona">Detectar persona<small>Sin hojas · hasta 4 jugadores</small></button>
   </div>
 
   <label id="colorLabel">Tu color (el de la hoja que llevás en el pecho)</label>
   <div class="colors" id="colorPick"></div>
+
+  <div id="shirtBox" style="display:none">
+    <button class="btn sec" id="goShirt" type="button">Registrar mi remera</button>
+    <p class="sub" id="shirtInfo" style="margin:8px 0 0"></p>
+  </div>
 
   <div class="row"><input id="vr" type="checkbox" checked><label for="vr" style="margin:0">Modo gafas VR (pantalla partida)</label></div>
 
@@ -88,6 +93,15 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
   <div class="err" id="calMsg" style="color:#9be59b"></div>
   <button class="btn sec" id="calReset">Volver a los valores de fábrica</button>
   <button class="btn" id="calDone">Listo</button>
+</section>
+
+<section id="shirt" class="screen">
+  <h1 style="font-size:30px">Registrar mi remera</h1>
+  <p class="sub">Con la cámara de adelante, poné tu remera dentro del cuadrado (a unos 30 cm) y tocá <b>Capturar</b>. Así el juego sabe quién sos cuando te disparan. Cada jugador tiene que tener una remera de color bien distinto.</p>
+  <div class="cam"><video id="shirtVideo" playsinline muted autoplay style="transform:scaleX(-1)"></video><div class="aim"></div></div>
+  <div style="display:flex;align-items:center;gap:12px;margin-top:14px"><div id="shirtSwatch" style="width:48px;height:48px;border-radius:12px;border:2px solid #2a3140"></div><div class="err" id="shirtMsg" style="color:#9be59b;margin:0"></div></div>
+  <button class="btn" id="shirtCap">Capturar</button>
+  <button class="btn sec" id="shirtDone">Listo</button>
 </section>
 
 <section id="game" class="screen">
@@ -149,62 +163,114 @@ function setMode(m) {
   mode = m; store.set('lvr_mode', m);
   $('modePick').querySelectorAll('button').forEach(b => b.classList.toggle('sel', b.dataset.m === m));
   $('colorLabel').textContent = m === 'persona' ? 'Tu color (solo para el marcador)' : 'Tu color (el de la hoja que llevás en el pecho)';
+  $('shirtBox').style.display = m === 'persona' ? '' : 'none';
 }
 $('modePick').querySelectorAll('button').forEach(b => b.onclick = () => setMode(b.dataset.m));
 setMode(mode);
 
-// ---------- Detección de personas (MediaPipe, corre en el celular) ----------
+// ---------- Detección de personas (MediaPipe Pose, corre en el celular) ----------
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
-const MODEL = 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 let personDet = null, personLoading = null, personStatus = '';
-let people = [], peopleAt = 0, lastVidTime = -1, detectBusy = false;
+let chests = [], peopleAt = 0, lastVidTime = -1, aimTarget = null, aimLabel = '';
 function loadPersonDetector() {
   if (personDet) return Promise.resolve(personDet);
   if (personLoading) return personLoading;
   personLoading = (async () => {
-    const { FilesetResolver, ObjectDetector } = await import(MP + '/vision_bundle.mjs');
+    const { FilesetResolver, PoseLandmarker } = await import(MP + '/vision_bundle.mjs');
     const files = await FilesetResolver.forVisionTasks(MP + '/wasm');
     const opts = (delegate) => ({
       baseOptions: { modelAssetPath: MODEL, delegate },
-      runningMode: 'VIDEO', scoreThreshold: 0.35, maxResults: 4, categoryAllowlist: ['person'],
+      runningMode: 'VIDEO', numPoses: 4,
+      minPoseDetectionConfidence: 0.45, minPosePresenceConfidence: 0.45, minTrackingConfidence: 0.45,
     });
     const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
-    try { personDet = await withTimeout(ObjectDetector.createFromOptions(files, opts('GPU')), 20000); }
-    catch { personDet = await withTimeout(ObjectDetector.createFromOptions(files, opts('CPU')), 20000); }
+    try { personDet = await withTimeout(PoseLandmarker.createFromOptions(files, opts('GPU')), 20000); }
+    catch { personDet = await withTimeout(PoseLandmarker.createFromOptions(files, opts('CPU')), 20000); }
     return personDet;
   })();
   personLoading.catch(() => { personLoading = null; });
   return personLoading;
 }
-// Busca personas en el cuadro más nuevo de la cámara (se llama en cada cuadro).
+
+// Zona del pecho: entre los hombros, desde los hombros hasta un poco más de la mitad del torso.
+function chestOf(lm, vw, vh) {
+  const ls = lm[11], rs = lm[12], lh = lm[23], rh = lm[24];
+  if (!ls || !rs) return null;
+  const x1 = Math.min(ls.x, rs.x) * vw, x2 = Math.max(ls.x, rs.x) * vw, sw = x2 - x1;
+  if (sw < 10) return null; // muy lejos o totalmente de costado
+  const sy = (ls.y + rs.y) / 2 * vh;
+  let torso = sw * 1.3;
+  if (lh && rh) { const hy = (lh.y + rh.y) / 2 * vh - sy; if (hy > sw * 0.6 && hy < sw * 3) torso = hy; }
+  const inset = sw * 0.1;
+  return { x: x1 + inset, y: sy + torso * 0.06, w: sw - inset * 2, h: torso * 0.55 };
+}
+
+// Color promedio (en Lab) de una zona del video.
+function srgbToLab(r, g, b) {
+  const f = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  const R = f(r), G = f(g), B = f(b);
+  let X = (R * 0.4124 + G * 0.3576 + B * 0.1805) / 0.95047, Y = R * 0.2126 + G * 0.7152 + B * 0.0722, Z = (R * 0.0193 + G * 0.1192 + B * 0.9505) / 1.08883;
+  const h = (t) => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+  X = h(X); Y = h(Y); Z = h(Z);
+  return [116 * Y - 16, 500 * (X - Y), 200 * (Y - Z)];
+}
+function labOf(videoEl, x, y, w, h) {
+  const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
+  x = Math.max(0, x); y = Math.max(0, y); w = Math.min(w, vw - x); h = Math.min(h, vh - y);
+  if (w < 4 || h < 4) return null;
+  dctx.drawImage(videoEl, x, y, w, h, 0, 0, 32, 32);
+  const px = dctx.getImageData(0, 0, 32, 32).data;
+  const L = [], A = [], B = [];
+  for (let i = 0; i < px.length; i += 4) { const l = srgbToLab(px[i], px[i + 1], px[i + 2]); L.push(l[0]); A.push(l[1]); B.push(l[2]); }
+  const med = (arr) => { arr.sort((p, q) => p - q); return arr[arr.length >> 1]; };
+  return [med(L), med(A), med(B)];
+}
+const dE = (p, q) => Math.hypot((p[0] - q[0]) * 0.6, p[1] - q[1], p[2] - q[2]); // la luz cambia el brillo, por eso pesa menos
+
+// ¿A quién le apunto? Compara la remera con las registradas por los rivales.
+function whoIs(lab) {
+  const ops = opponents();
+  if (ops.length === 1) return ops[0];
+  if (!lab) return null;
+  const ranked = ops.filter(p => p.shirt).map(p => ({ p, d: dE(lab, p.shirt) })).sort((a, b) => a.d - b.d);
+  if (!ranked.length || ranked[0].d > 45) return null;
+  if (ranked[1] && ranked[1].d - ranked[0].d < 6) return null; // dos remeras muy parecidas: no se sabe
+  return ranked[0].p;
+}
+
+// Busca personas en el cuadro más nuevo de la cámara (hasta ~20 veces por segundo).
 function detectPeople(videoEl) {
   if (!personDet || !videoEl.videoWidth || videoEl.currentTime === lastVidTime) return;
-  if (performance.now() - peopleAt < 45) return; // hasta ~20 veces por segundo
-  if (detectBusy) return;
+  if (performance.now() - peopleAt < 45) return;
   lastVidTime = videoEl.currentTime;
   try {
+    const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
     const r = personDet.detectForVideo(videoEl, performance.now());
-    people = r.detections.map(d => d.boundingBox).filter(Boolean);
+    chests = (r.landmarks || []).map(lm => chestOf(lm, vw, vh)).filter(Boolean);
     peopleAt = performance.now();
+    // ¿La mira (centro de la imagen) está sobre algún pecho?
+    const { x: cx, y: cy } = aimPoint(videoEl);
+    const hit = chests.find(c => cx >= c.x && cx <= c.x + c.w && cy >= c.y && cy <= c.y + c.h);
+    aimTarget = null; aimLabel = '';
+    if (hit) {
+      const lab = labOf(videoEl, hit.x + hit.w * 0.2, hit.y + hit.h * 0.2, hit.w * 0.6, hit.h * 0.6);
+      const p = whoIs(lab);
+      if (p) { aimTarget = p; aimLabel = p.name; } else { aimLabel = '¿?'; }
+    }
   } catch {}
-}
-// ¿La mira (centro de la imagen) está sobre una persona?
-function aimOnPerson(videoEl) {
-  if (performance.now() - peopleAt > 400) return false;
-  const cx = videoEl.videoWidth / 2, cy = videoEl.videoHeight / 2;
-  return people.some(b => {
-    const mx = b.width * 0.05, my = b.height * 0.03;
-    return cx >= b.originX - mx && cx <= b.originX + b.width + mx && cy >= b.originY - my && cy <= b.originY + b.height + my;
-  });
 }
 const opponents = () => state.players.filter(p => p.id !== myId && p.online);
 
 // ---------- Cámara ----------
 let stream = null;
-async function startCamera(videoEl) {
+let streamFacing = null;
+async function startCamera(videoEl, facing = 'environment') {
+  if (stream && streamFacing !== facing) stopCamera();
   if (!stream) {
+    streamFacing = facing;
     stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false,
+      video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false,
     });
     try {
       const tr = stream.getVideoTracks()[0];
@@ -231,16 +297,32 @@ function rgb2hsv(r, g, b) {
 const hueDist = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
 
 // Lee el cuadrado del centro de la imagen (12% del lado corto).
-function sampleCenter(videoEl) {
+// ---------- Puntería con el mando ----------
+// La mira se mueve con el joystick: aimOff es cuánto se corrió del centro (fracción de la pantalla de un ojo).
+const aimOff = { x: 0, y: 0 }, AIM_MAX = 0.36;
+function moveAim(dx, dy) {
+  aimOff.x = Math.max(-AIM_MAX, Math.min(AIM_MAX, aimOff.x + dx));
+  aimOff.y = Math.max(-AIM_MAX, Math.min(AIM_MAX, aimOff.y + dy));
+}
+// Punto del video que está debajo de la mira.
+function aimPoint(videoEl) {
+  const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
+  const ew = vr ? innerWidth / 2 : innerWidth, eh = innerHeight;
+  const sc = Math.max(ew / vw, eh / vh);
+  return { x: vw / 2 + aimOff.x * ew / sc, y: vh / 2 + aimOff.y * eh / sc };
+}
+
+function sampleCenter(videoEl, atAim = false) {
   const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
   if (!vw) return null;
   const s = Math.min(vw, vh) * 0.12;
-  dctx.drawImage(videoEl, vw / 2 - s / 2, vh / 2 - s / 2, s, s, 0, 0, 32, 32);
+  const pt = atAim ? aimPoint(videoEl) : { x: vw / 2, y: vh / 2 };
+  dctx.drawImage(videoEl, pt.x - s / 2, pt.y - s / 2, s, s, 0, 0, 32, 32);
   return dctx.getImageData(0, 0, 32, 32).data;
 }
 
 function detectColor(videoEl) {
-  const px = sampleCenter(videoEl);
+  const px = sampleCenter(videoEl, true);
   if (!px) return null;
   const count = {}; let n = 0;
   for (let i = 0; i < px.length; i += 4) {
@@ -283,6 +365,35 @@ buildPicker($('calPick'), (k) => {
 $('calReset').onclick = () => { hues = {}; store.set('lvr_hues', hues); $('calMsg').textContent = 'Colores de fábrica restaurados.'; };
 $('calDone').onclick = () => { show('start'); };
 
+// ---------- Registrar remera ----------
+let myShirt = store.get('lvr_shirt', null);
+const labCss = (l) => { // Lab -> color para mostrar
+  const y = (l[0] + 16) / 116, x = l[1] / 500 + y, z = y - l[2] / 200;
+  const g = (t) => t ** 3 > 0.008856 ? t ** 3 : (t - 16 / 116) / 7.787;
+  const X = g(x) * 0.95047, Y = g(y), Z = g(z) * 1.08883;
+  const c = (v) => { v = v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055; return Math.round(Math.min(1, Math.max(0, v)) * 255); };
+  return `rgb(${c(X * 3.2406 + Y * -1.5372 + Z * -0.4986)},${c(X * -0.9689 + Y * 1.8758 + Z * 0.0415)},${c(X * 0.0557 + Y * -0.204 + Z * 1.057)})`;
+};
+function showShirt() {
+  $('shirtInfo').textContent = myShirt ? 'Remera registrada ✔' : 'Falta registrar tu remera.';
+  $('shirtSwatch').style.background = myShirt ? labCss(myShirt) : 'transparent';
+}
+showShirt();
+$('goShirt').onclick = async () => {
+  show('shirt'); $('shirtMsg').textContent = '';
+  try { await startCamera($('shirtVideo'), 'user'); }
+  catch { $('shirtMsg').style.color = '#ff8a8a'; $('shirtMsg').textContent = 'No se pudo abrir la cámara de adelante.'; }
+};
+$('shirtCap').onclick = () => {
+  const v = $('shirtVideo'), s = Math.min(v.videoWidth, v.videoHeight) * 0.3;
+  const lab = v.videoWidth ? labOf(v, v.videoWidth / 2 - s / 2, v.videoHeight / 2 - s / 2, s, s) : null;
+  if (!lab) { $('shirtMsg').style.color = '#ff8a8a'; $('shirtMsg').textContent = 'Esperá a que se vea la cámara.'; return; }
+  myShirt = lab.map(n => Math.round(n * 10) / 10); store.set('lvr_shirt', myShirt);
+  $('shirtMsg').style.color = '#9be59b'; $('shirtMsg').textContent = '¡Remera guardada!';
+  showShirt();
+};
+$('shirtDone').onclick = () => { stopCamera(); show('start'); };
+
 // ---------- Sonido ----------
 let actx = null;
 function beep(freq, dur, type = 'square', vol = 0.15) {
@@ -310,6 +421,7 @@ $('play').onclick = async () => {
   room = $('room').value.trim().toLowerCase() || 'casa';
   vr = $('vr').checked;
   store.set('lvr_name', name); store.set('lvr_room', room); store.set('lvr_vr', vr);
+  if (mode === 'persona' && !myShirt) { err.style.color = ''; err.textContent = 'Primero tocá "Registrar mi remera".'; return; }
   const btn = $('play');
   if (btn.disabled) return;
   const fail = (t) => { err.style.color = ''; err.textContent = t; btn.disabled = false; btn.textContent = 'Jugar'; };
@@ -318,14 +430,14 @@ $('play').onclick = async () => {
   try {
     const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 60000);
     const r = await fetch('/join', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ room, id: myId, name, color: myColor }), signal: ac.signal });
+      body: JSON.stringify({ room, id: myId, name, color: myColor, shirt: myShirt }), signal: ac.signal });
     clearTimeout(tm);
     const j = await r.json();
     if (!r.ok) return fail(j.error || 'No se pudo entrar.');
     room = j.room;
   } catch { return fail('Sin conexión con el servidor. Probá de nuevo.'); }
   err.textContent = 'Abriendo la cámara…';
-  try { await startCamera($('video')); }
+  try { await startCamera($('video'), 'environment'); }
   catch { return fail('No se pudo abrir la cámara. Dale permiso al navegador.'); }
   err.textContent = ''; err.style.color = ''; btn.disabled = false; btn.textContent = 'Jugar';
   if (mode === 'persona' && !personDet) {
@@ -370,7 +482,7 @@ function connect() {
       if (es && es.readyState === EventSource.CLOSED) {
         try {
           await fetch('/join', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ room, id: myId, name: store.get('lvr_name', 'Jugador'), color: myColor }) });
+            body: JSON.stringify({ room, id: myId, name: store.get('lvr_name', 'Jugador'), color: myColor, shirt: myShirt }) });
         } catch {}
         connect();
       }
@@ -386,14 +498,13 @@ async function fire() {
   if (p && !p.alive) return;
   if (now < reloadUntil) return;
   if (ammo <= 0) { reloadUntil = now + RELOAD_MS; ammo = MAG; return; }
-  ammo--; flashUntil = now + 90;
+  ammo--; flashUntil = now + 90; shotAt = now;
   beep(1200, 0.08);
   if (ammo === 0) { reloadUntil = now + RELOAD_MS; ammo = MAG; beep(300, 0.2, 'sine', 0.1); }
   let c = null;
   if (mode === 'persona') {
-    const ops = opponents();
-    if (ops.length > 1) { showToast('Detectar persona es solo para 2'); return; }
-    if (ops.length === 1 && aimOnPerson($('video'))) c = ops[0].color;
+    if (performance.now() - peopleAt < 400 && aimTarget) c = aimTarget.color;
+    else if (aimLabel === '¿?') showToast('No sé quién es');
   } else {
     c = detectColor($('video'));
   }
@@ -407,18 +518,36 @@ async function fire() {
 
 // Disparo: tocar la pantalla, cualquier tecla o botón del control.
 $('cv').addEventListener('pointerdown', (e) => { e.preventDefault(); fire(); });
+// Si el mando está en "modo mouse", moverlo corre la mira.
+$('cv').addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  const ew = vr ? innerWidth / 2 : innerWidth;
+  moveAim((e.movementX || 0) / ew, (e.movementY || 0) / innerHeight);
+});
+const keyAim = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 window.addEventListener('keydown', (e) => {
-  if (!$('game').classList.contains('on') || e.repeat) return;
+  if (!$('game').classList.contains('on')) return;
+  if (keyAim[e.key]) { e.preventDefault(); moveAim(keyAim[e.key][0] * 0.04, keyAim[e.key][1] * 0.04); return; }
+  if (e.repeat) return;
   e.preventDefault(); fire();
 });
 let padPrev = [];
+let padT = 0;
 function pollPads() {
+  const now = performance.now(), dt = Math.min(0.05, (now - (padT || now)) / 1000); padT = now;
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
   for (const gp of pads) {
     if (!gp) continue;
+    // Joystick: mueve la mira (los ejes 0/1, y si no hay, la cruceta)
+    let ax = gp.axes[0] || 0, ay = gp.axes[1] || 0;
+    if (Math.abs(ax) < 0.18) ax = 0; if (Math.abs(ay) < 0.18) ay = 0;
+    const dpad = (i) => gp.buttons[i] && gp.buttons[i].pressed;
+    if (dpad(14)) ax = -1; if (dpad(15)) ax = 1; if (dpad(12)) ay = -1; if (dpad(13)) ay = 1;
+    if (ax || ay) moveAim(ax * 0.55 * dt, ay * 0.55 * dt);
+    if (dpad(10) || dpad(11)) { aimOff.x = 0; aimOff.y = 0; } // apretar el joystick: mira al centro
     gp.buttons.forEach((b, i) => {
       const k = gp.index + ':' + i;
-      if (b.pressed && !padPrev[k]) fire();
+      if (b.pressed && !padPrev[k] && ![10, 11, 12, 13, 14, 15].includes(i)) fire();
       padPrev[k] = b.pressed;
     });
   }
@@ -458,16 +587,20 @@ function drawEye(x, w, h) {
     ctx.font = `600 ${u * 0.05}px system-ui`; ctx.fillText('Volvés en unos segundos', cx, cy + u * 0.06);
   }
 
-  // Recuadro sobre las personas detectadas
+  // Recuadro sobre el pecho de las personas detectadas
   if (mode === 'persona' && vw && now - peopleAt < 400) {
     const sc = Math.max(w / vw, h / vh), ox = x + (w - vw * sc) / 2, oy = (h - vh * sc) / 2;
     ctx.lineWidth = Math.max(2, u * 0.005); ctx.strokeStyle = 'rgba(255,60,80,.8)';
-    people.forEach(b => ctx.strokeRect(ox + b.originX * sc, oy + b.originY * sc, b.width * sc, b.height * sc));
+    chests.forEach(b => ctx.strokeRect(ox + b.x * sc, oy + b.y * sc, b.w * sc, b.h * sc));
   }
 
-  // Mira: el cuadrado es la zona que se analiza
+  // Mira: el cuadrado es la zona que se analiza (se mueve con el joystick)
   const target = detectCache;
   const box = vw ? 0.12 * Math.min(vw, vh) * Math.max(w / vw, h / vh) : u * 0.12;
+  const ax = cx + aimOff.x * w, ay = cy + aimOff.y * h;
+  drawGun(x, w, h, u, ax, ay, now);
+  {
+  const cx = ax, cy = ay;
   ctx.lineWidth = Math.max(2, u * 0.008);
   ctx.strokeStyle = target === 'persona' ? '#ff3344' : target ? COLORS[target].css : 'rgba(255,255,255,.9)';
   ctx.strokeRect(cx - box / 2, cy - box / 2, box, box);
@@ -476,6 +609,7 @@ function drawEye(x, w, h) {
   ctx.moveTo(cx, cy - box); ctx.lineTo(cx, cy - box * 0.6); ctx.moveTo(cx, cy + box * 0.6); ctx.lineTo(cx, cy + box);
   ctx.stroke();
   if (now < flashUntil) { ctx.fillStyle = 'rgba(255,240,150,.5)'; ctx.beginPath(); ctx.arc(cx, cy, box * 0.4, 0, 7); ctx.fill(); }
+  }
 
   // Vida y balas
   const pad = u * 0.05, bw = w * 0.32, bh = u * 0.035;
@@ -512,13 +646,47 @@ function drawEye(x, w, h) {
   ctx.restore();
 }
 
-let detectCache = null, lastDetect = 0;
+// Arma (dibujo propio): abajo a la derecha, apunta a la mira y retrocede al disparar.
+function drawGun(x, w, h, u, ax, ay, now) {
+  const gx = x + w * 0.80, gy = h * 1.02;                 // donde la agarra la mano
+  const ang = Math.atan2(ay - gy, ax - gx);
+  const t = (now - shotAt) / 140, kick = t < 1 ? (1 - t) * u * 0.06 : 0;
+  const s = u * 0.0042, col = COLORS[myColor].css;
+  // Láser hasta la mira en el momento del disparo
+  if (now < flashUntil) {
+    const mx = gx + Math.cos(ang) * (98 * s - kick), my = gy + Math.sin(ang) * (98 * s - kick);
+    ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = u * 0.012; ctx.lineCap = 'round';
+    ctx.shadowColor = col; ctx.shadowBlur = u * 0.03; ctx.globalAlpha = 0.85;
+    ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(ax, ay); ctx.stroke(); ctx.restore();
+  }
+  ctx.save();
+  ctx.translate(gx, gy); ctx.rotate(ang); ctx.translate(-kick, 0); ctx.scale(s, s);
+  const r = (X, Y, W, H, R, fill) => { ctx.beginPath(); ctx.roundRect(X, Y, W, H, R); ctx.fillStyle = fill; ctx.fill(); };
+  // empuñadura y mano
+  ctx.save(); ctx.rotate(1.25); r(-6, -10, 46, 22, 6, '#2b2f38'); ctx.restore();
+  ctx.beginPath(); ctx.ellipse(4, 26, 20, 16, 0.4, 0, 7); ctx.fillStyle = '#c98f6b'; ctx.fill();
+  // cuerpo
+  r(-28, -20, 96, 30, 9, '#3a404c');
+  r(-20, -26, 60, 10, 4, '#4b5260');
+  r(60, -15, 38, 18, 5, '#2b2f38');                       // cañón
+  r(94, -12, 8, 12, 3, '#14161b');                        // boca
+  r(-16, -12, 70, 5, 2.5, col);                           // franja de tu color
+  ctx.globalAlpha = 0.9; r(20, -4, 30, 4, 2, col); ctx.globalAlpha = 1;
+  // fogonazo
+  if (now < flashUntil) {
+    ctx.fillStyle = '#fff6c0'; ctx.shadowColor = col; ctx.shadowBlur = 30;
+    ctx.beginPath(); ctx.moveTo(102, -6); ctx.lineTo(128, -20); ctx.lineTo(118, -6); ctx.lineTo(132, 4); ctx.lineTo(102, 0); ctx.fill();
+  }
+  ctx.restore();
+}
+
+let detectCache = null, lastDetect = 0, shotAt = -1e9;
 function loop(t) {
   if (!$('game').classList.contains('on')) return;
   pollPads();
   if (mode === 'persona') {
     detectPeople($('video'));
-    detectCache = aimOnPerson($('video')) ? 'persona' : null;
+    detectCache = (performance.now() - peopleAt < 400 && aimTarget) ? 'persona' : null;
   } else if (t - lastDetect > 120) { detectCache = detectColor($('video')); if (detectCache === myColor || (detectCache && !byColor(detectCache))) detectCache = null; lastDetect = t; }
   const W = cv.width, H = cv.height;
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
