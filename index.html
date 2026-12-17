@@ -157,7 +157,7 @@ setMode(mode);
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
 let personDet = null, personLoading = null;
-let people = [], peopleAt = 0, lastVidTime = -1;
+let people = [], peopleAt = 0, lastVidTime = -1, detectBusy = false;
 function loadPersonDetector() {
   if (personDet) return Promise.resolve(personDet);
   if (personLoading) return personLoading;
@@ -178,6 +178,8 @@ function loadPersonDetector() {
 // Busca personas en el cuadro más nuevo de la cámara (se llama en cada cuadro).
 function detectPeople(videoEl) {
   if (!personDet || !videoEl.videoWidth || videoEl.currentTime === lastVidTime) return;
+  if (performance.now() - peopleAt < 45) return; // hasta ~20 veces por segundo
+  if (detectBusy) return;
   lastVidTime = videoEl.currentTime;
   try {
     const r = personDet.detectForVideo(videoEl, performance.now());
@@ -201,7 +203,7 @@ let stream = null;
 async function startCamera(videoEl) {
   if (!stream) {
     stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false,
     });
     try {
       const tr = stream.getVideoTracks()[0];
@@ -511,7 +513,8 @@ function loop(t) {
   const W = cv.width, H = cv.height;
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
   if (vr) {
-    drawEye(0, W / 2, H); drawEye(W / 2, W / 2, H);
+    // Dibuja un ojo y lo copia al otro (la mitad de trabajo)
+    drawEye(0, W / 2, H); ctx.drawImage(cv, 0, 0, W / 2, H, W / 2, 0, W / 2, H);
     ctx.fillStyle = '#000'; ctx.fillRect(W / 2 - 2, 0, 4, H);
   } else {
     drawEye(0, W, H);
