@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0b0d12">
+<title>Laser VR</title>
+<style>
+:root{--bg:#0b0d12;--ink:#f2f4f8;--sub:#9aa3b2;--card:#161a22;--acc:#ff3b5c}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overflow:hidden}
+.screen{position:fixed;inset:0;display:none;overflow:auto;padding:max(20px,env(safe-area-inset-top)) 20px 24px}
+.screen.on{display:block}
+h1{font-size:40px;line-height:1;margin:8px 0 4px;letter-spacing:-1px}
+h1 b{color:var(--acc)}
+p.sub{color:var(--sub);margin:0 0 20px}
+label{display:block;font-weight:700;margin:16px 0 6px}
+input[type=text]{width:100%;font-size:17px;padding:14px;border-radius:12px;border:2px solid #2a3140;background:var(--card);color:var(--ink)}
+input[type=text]:focus{outline:none;border-color:var(--acc)}
+.colors{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.colors button{height:64px;border-radius:14px;border:3px solid transparent;font-weight:800;color:#000;font-size:14px}
+.colors button.sel{border-color:#fff;box-shadow:0 0 0 3px #0b0d12 inset}
+.row{display:flex;align-items:center;gap:12px;margin-top:16px;background:var(--card);padding:14px;border-radius:12px}
+.row input{width:24px;height:24px}
+.btn{display:block;width:100%;min-height:56px;margin-top:14px;border:0;border-radius:28px;font-size:18px;font-weight:800;background:var(--acc);color:#fff}
+.btn.sec{background:var(--card);color:var(--ink);border:2px solid #2a3140}
+.err{color:#ff8a8a;min-height:22px;margin-top:10px;font-weight:600}
+.tips{color:var(--sub);font-size:14px;margin-top:22px}
+.tips li{margin:4px 0}
+#game{padding:0;background:#000}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#calib .cam{position:relative;border-radius:14px;overflow:hidden;background:#000;aspect-ratio:4/3;margin-top:10px}
+#calib video{width:100%;height:100%;object-fit:cover}
+#calib .aim{position:absolute;left:50%;top:50%;width:70px;height:70px;margin:-35px 0 0 -35px;border:3px solid #fff;border-radius:10px;box-shadow:0 0 0 2px #000}
+#calib .colors button{height:56px}
+.exit{position:fixed;top:max(10px,env(safe-area-inset-top));right:10px;z-index:5;background:rgba(0,0,0,.55);color:#fff;border:1px solid #555;border-radius:20px;padding:8px 14px;font-weight:700}
+.overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;background:rgba(0,0,0,.8);z-index:6;text-align:center;padding:20px}
+.overlay.on{display:flex}
+.overlay h2{font-size:34px;margin:0 0 8px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<section id="start" class="screen on">
+  <h1>Laser <b>VR</b></h1>
+  <p class="sub">Laser tag con el celular, las gafas y el control. Cada jugador lleva en el pecho una hoja de su color.</p>
+
+  <label for="name">Tu nombre</label>
+  <input id="name" type="text" maxlength="16" placeholder="Ej: Lucas" autocomplete="off">
+
+  <label for="room">Nombre de la sala (igual para todos)</label>
+  <input id="room" type="text" maxlength="20" value="casa" autocomplete="off">
+
+  <label>Tu color (el de la hoja que llevás en el pecho)</label>
+  <div class="colors" id="colorPick"></div>
+
+  <div class="row"><input id="vr" type="checkbox" checked><label for="vr" style="margin:0">Modo gafas VR (pantalla partida)</label></div>
+
+  <div class="err" id="err"></div>
+  <button class="btn" id="play">Jugar</button>
+  <button class="btn sec" id="goCalib">Calibrar colores</button>
+
+  <ul class="tips">
+    <li>Usen hojas de colores fuertes y lisas, tamaño A4 o más grande.</li>
+    <li>Con luz pareja anda mejor. Si falla, tocá <b>Calibrar colores</b>.</li>
+    <li>Disparás con el gatillo o cualquier botón del control, o tocando la pantalla.</li>
+    <li>Cada disparo que acierta saca 25 de vida. El primero en llegar a 10 puntos gana.</li>
+  </ul>
+</section>
+
+<section id="calib" class="screen">
+  <h1 style="font-size:30px">Calibrar colores</h1>
+  <p class="sub">Apuntá el cuadrado a cada hoja y tocá su color. Hacelo con la misma luz donde van a jugar.</p>
+  <div class="cam"><video id="calVideo" playsinline muted autoplay></video><div class="aim"></div></div>
+  <div class="colors" id="calPick" style="margin-top:14px"></div>
+  <div class="err" id="calMsg" style="color:#9be59b"></div>
+  <button class="btn sec" id="calReset">Volver a los valores de fábrica</button>
+  <button class="btn" id="calDone">Listo</button>
+</section>
+
+<section id="game" class="screen">
+  <canvas id="cv"></canvas>
+  <button class="exit" id="exit">Salir</button>
+  <div class="overlay" id="win"><h2 id="winText"></h2><p class="sub">Partida terminada</p><button class="btn" id="again" style="max-width:320px">Otra partida</button></div>
+</section>
+
+<video id="video" playsinline muted autoplay style="display:none"></video>
+
+<script>
+{
+const COLORS = {
+  rojo:     { css: '#ff3344', hue: 355 },
+  azul:     { css: '#2f7bff', hue: 220 },
+  verde:    { css: '#22d36b', hue: 130 },
+  amarillo: { css: '#ffd400', hue: 55 },
+};
+const TOL = 22;             // tolerancia de tono en grados
+const HIT_FRACTION = 0.28;  // parte del cuadrado que tiene que ser del color
+const MAG = 12, RELOAD_MS = 1600;
+
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+
+let hues = store.get('lvr_hues', {});
+const hueOf = (c) => (hues[c] ?? COLORS[c].hue);
+let myColor = store.get('lvr_color', 'rojo');
+let myId = store.get('lvr_id', null);
+if (!myId) { myId = Math.random().toString(36).slice(2, 12); store.set('lvr_id', myId); }
+$('name').value = store.get('lvr_name', '');
+$('room').value = store.get('lvr_room', 'casa');
+$('vr').checked = store.get('lvr_vr', true);
+
+function show(id) { document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id)); }
+
+function buildPicker(el, onPick, selected) {
+  el.innerHTML = '';
+  Object.entries(COLORS).forEach(([k, v]) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = k[0].toUpperCase() + k.slice(1);
+    b.style.background = v.css;
+    if (k === selected) b.classList.add('sel');
+    b.onclick = () => onPick(k, b);
+    el.appendChild(b);
+  });
+}
+buildPicker($('colorPick'), (k, b) => {
+  myColor = k; store.set('lvr_color', k);
+  $('colorPick').querySelectorAll('button').forEach(x => x.classList.toggle('sel', x === b));
+}, myColor);
+
+// ---------- Cámara ----------
+let stream = null;
+async function startCamera(videoEl) {
+  if (!stream) {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
+    });
+  }
+  videoEl.srcObject = stream;
+  await videoEl.play().catch(() => {});
+}
+function stopCamera() { if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } }
+
+// ---------- Detección de color ----------
+const det = document.createElement('canvas'); det.width = 32; det.height = 32;
+const dctx = det.getContext('2d', { willReadFrequently: true });
+
+function rgb2hsv(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d) { h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h *= 60; if (h < 0) h += 360; }
+  return [h, mx ? d / mx : 0, mx];
+}
+const hueDist = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
+
+// Lee el cuadrado del centro de la imagen (12% del lado corto).
+function sampleCenter(videoEl) {
+  const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
+  if (!vw) return null;
+  const s = Math.min(vw, vh) * 0.12;
+  dctx.drawImage(videoEl, vw / 2 - s / 2, vh / 2 - s / 2, s, s, 0, 0, 32, 32);
+  return dctx.getImageData(0, 0, 32, 32).data;
+}
+
+function detectColor(videoEl) {
+  const px = sampleCenter(videoEl);
+  if (!px) return null;
+  const count = {}; let n = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    const [h, s, v] = rgb2hsv(px[i], px[i + 1], px[i + 2]);
+    n++;
+    if (s < 0.42 || v < 0.22) continue;
+    for (const c in COLORS) if (hueDist(h, hueOf(c)) <= TOL) count[c] = (count[c] || 0) + 1;
+  }
+  let best = null, bestN = 0;
+  for (const c in count) if (count[c] > bestN) { best = c; bestN = count[c]; }
+  return bestN / n >= HIT_FRACTION ? best : null;
+}
+
+function averageHue(videoEl) {
+  const px = sampleCenter(videoEl);
+  if (!px) return null;
+  let x = 0, y = 0, n = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    const [h, s, v] = rgb2hsv(px[i], px[i + 1], px[i + 2]);
+    if (s < 0.3 || v < 0.15) continue;
+    x += Math.cos(h * Math.PI / 180); y += Math.sin(h * Math.PI / 180); n++;
+  }
+  if (n < 100) return null;
+  let h = Math.atan2(y, x) * 180 / Math.PI; if (h < 0) h += 360;
+  return Math.round(h);
+}
+
+// ---------- Calibración ----------
+$('goCalib').onclick = async () => {
+  show('calib');
+  try { await startCamera($('calVideo')); } catch { $('calMsg').style.color = '#ff8a8a'; $('calMsg').textContent = 'No se pudo abrir la cámara. Revisá los permisos.'; }
+};
+buildPicker($('calPick'), (k) => {
+  const h = averageHue($('calVideo'));
+  const m = $('calMsg');
+  if (h == null) { m.style.color = '#ff8a8a'; m.textContent = 'No veo un color fuerte en el cuadrado. Acercate a la hoja.'; return; }
+  hues[k] = h; store.set('lvr_hues', hues);
+  m.style.color = '#9be59b'; m.textContent = `Listo: ${k} guardado.`;
+}, null);
+$('calReset').onclick = () => { hues = {}; store.set('lvr_hues', hues); $('calMsg').textContent = 'Colores de fábrica restaurados.'; };
+$('calDone').onclick = () => { show('start'); };
+
+// ---------- Sonido ----------
+let actx = null;
+function beep(freq, dur, type = 'square', vol = 0.15) {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, actx.currentTime);
+    o.frequency.exponentialRampToValueAtTime(Math.max(60, freq / 3), actx.currentTime + dur);
+    g.gain.setValueAtTime(vol, actx.currentTime); g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + dur);
+    o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + dur);
+  } catch {}
+}
+
+// ---------- Partida ----------
+let room = 'casa', es = null, state = { players: [], goal: 10, winner: null };
+let ammo = MAG, reloadUntil = 0, flashUntil = 0, hurtUntil = 0, toast = '', toastUntil = 0, vr = true;
+
+const me = () => state.players.find(p => p.id === myId);
+const byColor = (c) => state.players.find(p => p.color === c && p.id !== myId && p.online);
+
+$('play').onclick = async () => {
+  const name = $('name').value.trim();
+  const err = $('err');
+  if (!name) { err.textContent = 'Poné tu nombre.'; return; }
+  room = $('room').value.trim().toLowerCase() || 'casa';
+  vr = $('vr').checked;
+  store.set('lvr_name', name); store.set('lvr_room', room); store.set('lvr_vr', vr);
+  err.textContent = '';
+  try {
+    const r = await fetch('/join', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ room, id: myId, name, color: myColor }) });
+    const j = await r.json();
+    if (!r.ok) { err.textContent = j.error || 'No se pudo entrar.'; return; }
+    room = j.room;
+  } catch { err.textContent = 'Sin conexión con el servidor.'; return; }
+  try { await startCamera($('video')); }
+  catch { err.textContent = 'No se pudo abrir la cámara. Dale permiso al navegador.'; return; }
+  beep(440, 0.05, 'sine', 0.01);
+  show('game');
+  try { await document.documentElement.requestFullscreen(); } catch {}
+  try { await screen.orientation.lock('landscape'); } catch {}
+  connect();
+  ammo = MAG;
+  requestAnimationFrame(loop);
+};
+
+function connect() {
+  if (es) es.close();
+  es = new EventSource(`/events?room=${encodeURIComponent(room)}&id=${encodeURIComponent(myId)}`);
+  es.onmessage = (e) => {
+    const data = JSON.parse(e.data);
+    state = data;
+    const ev = data.event;
+    if (!ev) return;
+    if ((ev.type === 'hit' || ev.type === 'kill') && ev.to === myId) {
+      hurtUntil = performance.now() + 400;
+      try { navigator.vibrate(ev.type === 'kill' ? [200, 80, 300] : 150); } catch {}
+      beep(120, 0.3, 'sawtooth', 0.2);
+      if (ev.type === 'kill') showToast(`Te eliminó ${ev.fromName}`);
+    }
+    if (ev.from === myId) {
+      showToast(ev.type === 'kill' ? `¡Eliminaste a ${ev.toName}!` : `¡Le diste a ${ev.toName}!`);
+      beep(ev.type === 'kill' ? 880 : 660, 0.15, 'triangle', 0.2);
+    }
+    if (ev.type === 'respawn' && ev.to === myId) { ammo = MAG; showToast('¡Volviste!'); }
+    if (ev.type === 'reset') { ammo = MAG; $('win').classList.remove('on'); }
+    if (data.winner) { $('winText').textContent = `¡Ganó ${data.winner}!`; $('win').classList.add('on'); }
+  };
+  es.onerror = () => {
+    // Si el servidor olvidó al jugador (por ejemplo, se reinició), vuelve a entrar.
+    setTimeout(async () => {
+      if (es && es.readyState === EventSource.CLOSED) {
+        try {
+          await fetch('/join', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ room, id: myId, name: store.get('lvr_name', 'Jugador'), color: myColor }) });
+        } catch {}
+        connect();
+      }
+    }, 2500);
+  };
+}
+
+function showToast(t) { toast = t; toastUntil = performance.now() + 1600; }
+
+async function fire() {
+  if (!$('game').classList.contains('on') || state.winner) return;
+  const now = performance.now(), p = me();
+  if (p && !p.alive) return;
+  if (now < reloadUntil) return;
+  if (ammo <= 0) { reloadUntil = now + RELOAD_MS; ammo = MAG; return; }
+  ammo--; flashUntil = now + 90;
+  beep(1200, 0.08);
+  if (ammo === 0) { reloadUntil = now + RELOAD_MS; ammo = MAG; beep(300, 0.2, 'sine', 0.1); }
+  const c = detectColor($('video'));
+  if (c && c !== myColor && byColor(c)) {
+    try {
+      await fetch('/hit', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room, id: myId, color: c }) });
+    } catch {}
+  }
+}
+
+// Disparo: tocar la pantalla, cualquier tecla o botón del control.
+$('cv').addEventListener('pointerdown', (e) => { e.preventDefault(); fire(); });
+window.addEventListener('keydown', (e) => {
+  if (!$('game').classList.contains('on') || e.repeat) return;
+  e.preventDefault(); fire();
+});
+let padPrev = [];
+function pollPads() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const gp of pads) {
+    if (!gp) continue;
+    gp.buttons.forEach((b, i) => {
+      const k = gp.index + ':' + i;
+      if (b.pressed && !padPrev[k]) fire();
+      padPrev[k] = b.pressed;
+    });
+  }
+}
+
+$('exit').onclick = async () => {
+  if (es) { es.close(); es = null; }
+  stopCamera();
+  try { await document.exitFullscreen(); } catch {}
+  show('start');
+};
+$('again').onclick = async () => {
+  try { await fetch('/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ room }) }); } catch {}
+};
+
+// ---------- Dibujo ----------
+const cv = $('cv'), ctx = cv.getContext('2d');
+function fit() { cv.width = innerWidth; cv.height = innerHeight; }
+addEventListener('resize', fit); fit();
+
+function drawEye(x, w, h) {
+  const v = $('video'), vw = v.videoWidth, vh = v.videoHeight;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(x, 0, w, h); ctx.clip();
+  if (vw) {
+    // "cover": recorta el video para llenar el ojo sin deformarlo
+    const sc = Math.max(w / vw, h / vh), dw = vw * sc, dh = vh * sc;
+    ctx.drawImage(v, x + (w - dw) / 2, (h - dh) / 2, dw, dh);
+  }
+  const now = performance.now(), p = me(), cx = x + w / 2, cy = h / 2, u = Math.min(w, h);
+
+  if (now < hurtUntil) { ctx.fillStyle = 'rgba(255,0,0,.35)'; ctx.fillRect(x, 0, w, h); }
+  if (p && !p.alive) {
+    ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(x, 0, w, h);
+    ctx.fillStyle = '#fff'; ctx.font = `800 ${u * 0.09}px system-ui`; ctx.textAlign = 'center';
+    ctx.fillText('ELIMINADO', cx, cy - u * 0.04);
+    ctx.font = `600 ${u * 0.05}px system-ui`; ctx.fillText('Volvés en unos segundos', cx, cy + u * 0.06);
+  }
+
+  // Mira: el cuadrado es la zona que se analiza
+  const target = detectCache;
+  const box = vw ? 0.12 * Math.min(vw, vh) * Math.max(w / vw, h / vh) : u * 0.12;
+  ctx.lineWidth = Math.max(2, u * 0.008);
+  ctx.strokeStyle = target ? COLORS[target].css : 'rgba(255,255,255,.9)';
+  ctx.strokeRect(cx - box / 2, cy - box / 2, box, box);
+  ctx.beginPath();
+  ctx.moveTo(cx - box, cy); ctx.lineTo(cx - box * 0.6, cy); ctx.moveTo(cx + box * 0.6, cy); ctx.lineTo(cx + box, cy);
+  ctx.moveTo(cx, cy - box); ctx.lineTo(cx, cy - box * 0.6); ctx.moveTo(cx, cy + box * 0.6); ctx.lineTo(cx, cy + box);
+  ctx.stroke();
+  if (now < flashUntil) { ctx.fillStyle = 'rgba(255,240,150,.5)'; ctx.beginPath(); ctx.arc(cx, cy, box * 0.4, 0, 7); ctx.fill(); }
+
+  // Vida y balas
+  const pad = u * 0.05, bw = w * 0.32, bh = u * 0.035;
+  const hp = p ? p.hp : 100;
+  ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(x + w / 2 - bw / 2, h - pad - bh, bw, bh);
+  ctx.fillStyle = hp > 50 ? '#22d36b' : hp > 25 ? '#ffd400' : '#ff3344';
+  ctx.fillRect(x + w / 2 - bw / 2, h - pad - bh, bw * hp / 100, bh);
+  ctx.font = `700 ${u * 0.045}px system-ui`; ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
+  ctx.fillText(now < reloadUntil ? 'RECARGANDO…' : `${ammo}/${MAG}`, cx, h - pad - bh - u * 0.02);
+
+  // Marcador
+  ctx.textAlign = 'left'; ctx.font = `700 ${u * 0.04}px system-ui`;
+  const list = [...state.players].sort((a, b) => b.score - a.score);
+  list.forEach((pl, i) => {
+    const ty = pad + i * u * 0.055 + u * 0.04;
+    ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(x + pad * 0.6, ty - u * 0.04, w * 0.34, u * 0.05);
+    ctx.fillStyle = COLORS[pl.color].css; ctx.fillRect(x + pad * 0.6, ty - u * 0.04, u * 0.02, u * 0.05);
+    ctx.fillStyle = pl.online ? '#fff' : '#888';
+    ctx.fillText(`${pl.name}${pl.id === myId ? ' (vos)' : ''}  ${pl.score}`, x + pad * 0.6 + u * 0.035, ty);
+  });
+
+  if (now < toastUntil) {
+    ctx.textAlign = 'center'; ctx.font = `800 ${u * 0.065}px system-ui`;
+    ctx.fillStyle = 'rgba(0,0,0,.55)'; const tw = ctx.measureText(toast).width + u * 0.06;
+    ctx.fillRect(cx - tw / 2, cy + box * 0.9, tw, u * 0.09);
+    ctx.fillStyle = '#fff'; ctx.fillText(toast, cx, cy + box * 0.9 + u * 0.067);
+  }
+  ctx.restore();
+}
+
+let detectCache = null, lastDetect = 0;
+function loop(t) {
+  if (!$('game').classList.contains('on')) return;
+  pollPads();
+  if (t - lastDetect > 120) { detectCache = detectColor($('video')); if (detectCache === myColor || (detectCache && !byColor(detectCache))) detectCache = null; lastDetect = t; }
+  const W = cv.width, H = cv.height;
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  if (vr) {
+    drawEye(0, W / 2, H); drawEye(W / 2, W / 2, H);
+    ctx.fillStyle = '#000'; ctx.fillRect(W / 2 - 2, 0, 4, H);
+  } else {
+    drawEye(0, W, H);
+  }
+  requestAnimationFrame(loop);
+}
+}
+</script>
+</body>
+</html>

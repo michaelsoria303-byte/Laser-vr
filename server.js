@@ -1,0 +1,163 @@
+// Laser VR — servidor de partidas (sin dependencias, solo Node).
+// Sirve index.html y conecta a los jugadores con Server-Sent Events.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const PORT = process.env.PORT || 3000;
+const COLORS = ['rojo', 'azul', 'verde', 'amarillo'];
+const DAMAGE = 25;        // 4 disparos para eliminar
+const RESPAWN_MS = 5000;  // tiempo fuera de juego
+const GOAL = 10;          // puntos para ganar
+const MAX_PLAYERS = 6;
+
+const rooms = new Map();
+
+function getRoom(code) {
+  if (!rooms.has(code)) rooms.set(code, { players: new Map(), clients: new Set(), winner: null });
+  return rooms.get(code);
+}
+
+function publicState(r) {
+  return {
+    goal: GOAL,
+    winner: r.winner,
+    players: [...r.players.values()].map(p => ({
+      id: p.id, name: p.name, color: p.color, hp: p.hp, score: p.score,
+      alive: p.alive, online: p.online,
+    })),
+  };
+}
+
+function broadcast(r, event) {
+  const msg = `data: ${JSON.stringify({ ...publicState(r), event: event || null })}\n\n`;
+  for (const c of r.clients) c.res.write(msg);
+}
+
+function clean(s, max) {
+  return String(s || '').replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, max);
+}
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    let data = '';
+    req.on('data', (c) => { data += c; if (data.length > 5000) req.destroy(); });
+    req.on('end', () => { try { resolve(JSON.parse(data || '{}')); } catch { resolve({}); } });
+  });
+}
+
+function json(res, code, obj) {
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(obj));
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+
+  if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+    // Se lee en cada pedido para que un cambio en index.html se vea sin reiniciar.
+    fs.readFile(path.join(__dirname, 'index.html'), (err, html) => {
+      if (err) { res.writeHead(500); return res.end('Falta index.html'); }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(html);
+    });
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/salud') return json(res, 200, { ok: true });
+
+  if (req.method === 'POST' && url.pathname === '/join') {
+    const b = await readBody(req);
+    const code = clean(b.room, 20).toLowerCase() || 'casa';
+    const id = clean(b.id, 40);
+    const name = clean(b.name, 16) || 'Jugador';
+    const color = COLORS.includes(b.color) ? b.color : null;
+    if (!id || !color) return json(res, 400, { error: 'Faltan datos.' });
+    const r = getRoom(code);
+    const taken = [...r.players.values()].find(p => p.id !== id && p.color === color && p.online);
+    if (taken) return json(res, 409, { error: `El color ${color} ya lo tiene ${taken.name}. Elegí otro.` });
+    if (!r.players.has(id) && r.players.size >= MAX_PLAYERS) return json(res, 409, { error: 'La sala está llena.' });
+    const prev = r.players.get(id);
+    r.players.set(id, {
+      id, name, color,
+      hp: prev ? prev.hp : 100, score: prev ? prev.score : 0,
+      alive: prev ? prev.alive : true, online: true, lastShot: 0, timer: null,
+    });
+    broadcast(r, { type: 'join', name });
+    return json(res, 200, { ok: true, room: code });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/events') {
+    const code = clean(url.searchParams.get('room'), 20).toLowerCase();
+    const id = clean(url.searchParams.get('id'), 40);
+    const r = rooms.get(code);
+    if (!r || !r.players.has(id)) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive', 'X-Accel-Buffering': 'no',
+    });
+    res.write('retry: 2000\n\n');
+    const client = { id, res };
+    r.clients.add(client);
+    const p = r.players.get(id);
+    p.online = true;
+    broadcast(r);
+    const ping = setInterval(() => res.write(': ping\n\n'), 15000);
+    req.on('close', () => {
+      clearInterval(ping);
+      r.clients.delete(client);
+      const stillHere = [...r.clients].some(c => c.id === id);
+      if (stillHere || !r.players.has(id)) return;
+      r.players.get(id).online = false;
+      broadcast(r);
+      setTimeout(() => {
+        const pl = r.players.get(id);
+        if (pl && !pl.online) { r.players.delete(id); broadcast(r); }
+        if (r.players.size === 0 && r.clients.size === 0) rooms.delete(code);
+      }, 60000);
+    });
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/hit') {
+    const b = await readBody(req);
+    const r = rooms.get(clean(b.room, 20).toLowerCase());
+    if (!r) return json(res, 404, { error: 'No existe la sala.' });
+    const shooter = r.players.get(clean(b.id, 40));
+    if (!shooter || !shooter.alive || r.winner) return json(res, 200, { ok: false });
+    const now = Date.now();
+    if (now - shooter.lastShot < 250) return json(res, 200, { ok: false });
+    shooter.lastShot = now;
+    const target = [...r.players.values()].find(p => p.color === b.color && p.id !== shooter.id && p.online);
+    if (!target || !target.alive) return json(res, 200, { ok: false });
+    target.hp = Math.max(0, target.hp - DAMAGE);
+    if (target.hp === 0) {
+      target.alive = false;
+      shooter.score += 1;
+      if (shooter.score >= GOAL) r.winner = shooter.name;
+      clearTimeout(target.timer);
+      target.timer = setTimeout(() => {
+        target.hp = 100; target.alive = true;
+        broadcast(r, { type: 'respawn', to: target.id });
+      }, RESPAWN_MS);
+      broadcast(r, { type: 'kill', from: shooter.id, to: target.id, fromName: shooter.name, toName: target.name });
+    } else {
+      broadcast(r, { type: 'hit', from: shooter.id, to: target.id, fromName: shooter.name, toName: target.name });
+    }
+    return json(res, 200, { ok: true, name: target.name });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/reset') {
+    const b = await readBody(req);
+    const r = rooms.get(clean(b.room, 20).toLowerCase());
+    if (!r) return json(res, 404, { error: 'No existe la sala.' });
+    r.winner = null;
+    for (const p of r.players.values()) { clearTimeout(p.timer); p.hp = 100; p.score = 0; p.alive = true; }
+    broadcast(r, { type: 'reset' });
+    return json(res, 200, { ok: true });
+  }
+
+  res.writeHead(404); res.end('No encontrado');
+});
+
+server.listen(PORT, () => console.log(`Laser VR escuchando en el puerto ${PORT}`));
