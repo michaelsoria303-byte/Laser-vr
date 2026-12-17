@@ -137,8 +137,13 @@ let stream = null;
 async function startCamera(videoEl) {
   if (!stream) {
     stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false,
     });
+    try {
+      const tr = stream.getVideoTracks()[0];
+      const caps = tr.getCapabilities ? tr.getCapabilities() : {};
+      if (caps.focusMode && caps.focusMode.includes('continuous')) await tr.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+    } catch (e) {}
   }
   videoEl.srcObject = stream;
   await videoEl.play().catch(() => {});
