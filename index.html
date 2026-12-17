@@ -80,8 +80,9 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
   <ul class="tips">
     <li>Usen hojas de colores fuertes y lisas, tamaño A4 o más grande.</li>
     <li>Con luz pareja anda mejor. Si falla, tocá <b>Calibrar colores</b>.</li>
-    <li>Disparás con el gatillo o cualquier botón del control, o tocando la pantalla.</li>
-    <li>Cada disparo que acierta saca 25 de vida. El primero en llegar a 10 puntos gana.</li>
+    <li>Disparás con el gatillo o tocando la pantalla. El joystick mueve la mira.</li>
+    <li><b>Botiquín:</b> botones B, X o Y del mando, o el botón ✚ de la pantalla. Tarda 5 segundos y te deja la vida llena; si te pegan mientras te curás, se corta.</li>
+    <li>Tenés 200 de vida y 3 botiquines por vida. Cada disparo saca 25. El primero en llegar a 10 puntos gana.</li>
   </ul>
 </section>
 
@@ -491,8 +492,12 @@ function connect() {
       showToast(ev.type === 'kill' ? `¡Eliminaste a ${ev.toName}!` : `¡Le diste a ${ev.toName}!`);
       beep(ev.type === 'kill' ? 880 : 660, 0.15, 'triangle', 0.2);
     }
-    if (ev.type === 'respawn' && ev.to === myId) { ammo = MAG; showToast('¡Volviste!'); }
-    if (ev.type === 'reset') { ammo = MAG; $('win').classList.remove('on'); }
+    if (ev.type === 'respawn' && ev.to === myId) { ammo = MAG; healUntil = 0; showToast('¡Volviste!'); }
+    if (ev.type === 'heal' && ev.to === myId) { healStart = performance.now(); healUntil = healStart + ev.ms; beep(520, 0.2, 'sine', 0.12); }
+    if (ev.type === 'healed' && ev.to === myId) { healUntil = 0; showToast('¡Vida llena!'); beep(990, 0.25, 'sine', 0.15); }
+    if (ev.type === 'hit' && ev.to === myId && ev.interrupted) { healUntil = 0; showToast('¡Te cortaron la curación!'); }
+    if (ev.type === 'kill' && ev.to === myId) healUntil = 0;
+    if (ev.type === 'reset') { ammo = MAG; healUntil = 0; $('win').classList.remove('on'); }
     if (data.winner) { $('winText').textContent = `¡Ganó ${data.winner}!`; $('win').classList.add('on'); }
   };
   es.onerror = () => {
@@ -516,6 +521,7 @@ async function fire() {
   const now = performance.now(), p = me();
   if (p && !p.alive) return;
   if (now < reloadUntil) return;
+  if (now < healUntil) { showToast('Curándote… no podés disparar'); return; }
   if (ammo <= 0) { reloadUntil = now + RELOAD_MS; ammo = MAG; return; }
   ammo--; flashUntil = now + 90; shotAt = now;
   beep(1200, 0.08);
@@ -536,7 +542,16 @@ async function fire() {
 }
 
 // Disparo: tocar la pantalla, cualquier tecla o botón del control.
-$('cv').addEventListener('pointerdown', (e) => { e.preventDefault(); fire(); });
+$('cv').addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (e.pointerType !== 'mouse' && medkitBtnHit(e.clientX, e.clientY)) useMedkit(); else fire();
+});
+// Botón ✚ en la pantalla (abajo a la izquierda de cada ojo)
+function medkitBtnRect(x, w, h) { const u = Math.min(w, h), r = u * 0.075; return { x: x + u * 0.05 + r, y: h - u * 0.05 - r, r }; }
+function medkitBtnHit(px, py) {
+  const W = innerWidth, H = innerHeight, eyes = vr ? [[0, W / 2], [W / 2, W / 2]] : [[0, W]];
+  return eyes.some(([x, w]) => { const b = medkitBtnRect(x, w, H); return Math.hypot(px - b.x, py - b.y) < b.r * 1.3; });
+}
 // Si el mando está en "modo mouse", moverlo corre la mira.
 $('cv').addEventListener('pointermove', (e) => {
   if (e.pointerType !== 'mouse') return;
@@ -548,7 +563,8 @@ window.addEventListener('keydown', (e) => {
   if (!$('game').classList.contains('on')) return;
   if (keyAim[e.key]) { e.preventDefault(); moveAim(keyAim[e.key][0] * 0.04, keyAim[e.key][1] * 0.04); return; }
   if (e.repeat) return;
-  e.preventDefault(); fire();
+  e.preventDefault();
+  if (['b', 'h', 'x', 'y', 'B', 'H', 'X', 'Y'].includes(e.key)) useMedkit(); else fire();
 });
 let padPrev = [];
 let padT = 0;
@@ -566,7 +582,10 @@ function pollPads() {
     if (dpad(10) || dpad(11)) { aimOff.x = 0; aimOff.y = 0; } // apretar el joystick: mira al centro
     gp.buttons.forEach((b, i) => {
       const k = gp.index + ':' + i;
-      if (b.pressed && !padPrev[k] && ![10, 11, 12, 13, 14, 15].includes(i)) fire();
+      if (b.pressed && !padPrev[k]) {
+        if ([1, 2, 3].includes(i)) useMedkit();
+        else if (![10, 11, 12, 13, 14, 15].includes(i)) fire();
+      }
       padPrev[k] = b.pressed;
     });
   }
@@ -632,10 +651,31 @@ function drawEye(x, w, h) {
 
   // Vida y balas
   const pad = u * 0.05, bw = w * 0.32, bh = u * 0.035;
-  const hp = p ? p.hp : 100;
+  const maxHp = state.maxHp || 200, hp = p ? p.hp : maxHp, frac = hp / maxHp;
   ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(x + w / 2 - bw / 2, h - pad - bh, bw, bh);
-  ctx.fillStyle = hp > 50 ? '#22d36b' : hp > 25 ? '#ffd400' : '#ff3344';
-  ctx.fillRect(x + w / 2 - bw / 2, h - pad - bh, bw * hp / 100, bh);
+  ctx.fillStyle = frac > 0.5 ? '#22d36b' : frac > 0.25 ? '#ffd400' : '#ff3344';
+  ctx.fillRect(x + w / 2 - bw / 2, h - pad - bh, bw * frac, bh);
+  ctx.font = `800 ${u * 0.032}px system-ui`; ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
+  ctx.fillText(`♥ ${hp}/${maxHp}`, cx, h - pad - bh * 0.18);
+
+  // Botiquín: botón y cuántos quedan
+  const mb = medkitBtnRect(x, w, h), kits = p ? p.medkits : 3;
+  ctx.globalAlpha = kits > 0 ? 1 : 0.4;
+  ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.beginPath(); ctx.arc(mb.x, mb.y, mb.r, 0, 7); ctx.fill();
+  ctx.fillStyle = '#e52b3a'; const t = mb.r * 0.28, l = mb.r * 0.62;
+  ctx.fillRect(mb.x - t / 2, mb.y - l / 2, t, l); ctx.fillRect(mb.x - l / 2, mb.y - t / 2, l, t);
+  ctx.globalAlpha = 1; ctx.font = `800 ${u * 0.04}px system-ui`; ctx.fillStyle = '#fff'; ctx.textAlign = 'left';
+  ctx.fillText(`x${kits ?? 0}`, mb.x + mb.r * 1.15, mb.y + u * 0.014);
+
+  // Curándose: barra de progreso de 5 segundos
+  if (now < healUntil) {
+    const k = Math.min(1, (now - healStart) / (healUntil - healStart)), hw = w * 0.4, hh = u * 0.03, hy = cy + u * 0.2;
+    ctx.fillStyle = 'rgba(40,220,120,.12)'; ctx.fillRect(x, 0, w, h);
+    ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(cx - hw / 2, hy, hw, hh);
+    ctx.fillStyle = '#22d36b'; ctx.fillRect(cx - hw / 2, hy, hw * k, hh);
+    ctx.textAlign = 'center'; ctx.font = `800 ${u * 0.045}px system-ui`; ctx.fillStyle = '#fff';
+    ctx.fillText(`Curando… ${Math.ceil((healUntil - now) / 1000)}`, cx, hy - u * 0.015);
+  }
   ctx.font = `700 ${u * 0.045}px system-ui`; ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
   ctx.fillText(now < reloadUntil ? 'RECARGANDO…' : `${ammo}/${MAG}`, cx, h - pad - bh - u * 0.02);
 
@@ -667,7 +707,7 @@ function drawEye(x, w, h) {
 
 // Arma (dibujo propio): abajo a la derecha, apunta a la mira y retrocede al disparar.
 function drawGun(x, w, h, u, ax, ay, now) {
-  const gx = x + w * 0.80, gy = h * 1.02;                 // donde la agarra la mano
+  const gx = x + w * 0.87, gy = h * 1.02;                 // donde la agarra la mano
   const ang = Math.atan2(ay - gy, ax - gx);
   const t = (now - shotAt) / 140, kick = t < 1 ? (1 - t) * u * 0.06 : 0;
   const s = u * 0.0042, col = COLORS[myColor].css;
@@ -699,7 +739,21 @@ function drawGun(x, w, h, u, ax, ay, now) {
   ctx.restore();
 }
 
-let detectCache = null, lastDetect = 0, shotAt = -1e9;
+let detectCache = null, lastDetect = 0, shotAt = -1e9, healStart = 0, healUntil = 0;
+// Usa un botiquín: el servidor tarda 5 segundos en curarte.
+async function useMedkit() {
+  if (!$('game').classList.contains('on') || state.winner) return;
+  const p = me();
+  if (!p || !p.alive) return;
+  if (performance.now() < healUntil) return;
+  if (p.medkits <= 0) { showToast('No te quedan botiquines'); return; }
+  if (p.hp >= (state.maxHp || 200)) { showToast('Tenés la vida llena'); return; }
+  try {
+    const r = await fetch('/heal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ room, id: myId }) });
+    const j = await r.json();
+    if (!j.ok && j.why) showToast(j.why);
+  } catch {}
+}
 function loop(t) {
   if (!$('game').classList.contains('on')) return;
   pollPads();

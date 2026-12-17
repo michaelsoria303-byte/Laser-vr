@@ -6,10 +6,13 @@ const path = require('path');
 
 const PORT = process.env.PORT || 3000;
 const COLORS = ['rojo', 'azul', 'verde', 'amarillo'];
-const DAMAGE = 25;        // 4 disparos para eliminar
+const MAX_HP = 200;       // vida de cada jugador
+const DAMAGE = 25;        // 8 disparos para eliminar
 const RESPAWN_MS = 5000;  // tiempo fuera de juego
 const GOAL = 10;          // puntos para ganar
 const MAX_PLAYERS = 6;
+const MEDKITS = 3;        // botiquines por vida
+const HEAL_MS = 5000;     // lo que tarda un botiquín en curar
 
 const rooms = new Map();
 
@@ -20,11 +23,12 @@ function getRoom(code) {
 
 function publicState(r) {
   return {
-    goal: GOAL,
+    goal: GOAL, maxHp: MAX_HP,
     winner: r.winner,
     players: [...r.players.values()].map(p => ({
       id: p.id, name: p.name, color: p.color, hp: p.hp, score: p.score,
       alive: p.alive, online: p.online, shirt: p.shirt || null,
+      medkits: p.medkits, healing: !!p.healTimer,
     })),
   };
 }
@@ -83,8 +87,9 @@ const server = http.createServer(async (req, res) => {
     const prev = r.players.get(id);
     r.players.set(id, {
       id, name, color, shirt,
-      hp: prev ? prev.hp : 100, score: prev ? prev.score : 0,
-      alive: prev ? prev.alive : true, online: true, lastShot: 0, timer: null,
+      hp: prev ? prev.hp : MAX_HP, score: prev ? prev.score : 0,
+      alive: prev ? prev.alive : true, online: true, lastShot: 0, timer: prev ? prev.timer : null,
+      medkits: prev ? prev.medkits : MEDKITS, healTimer: prev ? prev.healTimer : null,
     });
     broadcast(r, { type: 'join', name });
     return json(res, 200, { ok: true, room: code });
@@ -127,27 +132,49 @@ const server = http.createServer(async (req, res) => {
     const r = rooms.get(clean(b.room, 20).toLowerCase());
     if (!r) return json(res, 404, { error: 'No existe la sala.' });
     const shooter = r.players.get(clean(b.id, 40));
-    if (!shooter || !shooter.alive || r.winner) return json(res, 200, { ok: false });
+    if (!shooter || !shooter.alive || r.winner || shooter.healTimer) return json(res, 200, { ok: false });
     const now = Date.now();
     if (now - shooter.lastShot < 250) return json(res, 200, { ok: false });
     shooter.lastShot = now;
     const target = [...r.players.values()].find(p => p.color === b.color && p.id !== shooter.id && p.online);
     if (!target || !target.alive) return json(res, 200, { ok: false });
     target.hp = Math.max(0, target.hp - DAMAGE);
+    const interrupted = !!target.healTimer;
+    if (target.healTimer) { clearTimeout(target.healTimer); target.healTimer = null; }
     if (target.hp === 0) {
       target.alive = false;
       shooter.score += 1;
       if (shooter.score >= GOAL) r.winner = shooter.name;
       clearTimeout(target.timer);
       target.timer = setTimeout(() => {
-        target.hp = 100; target.alive = true;
+        target.hp = MAX_HP; target.alive = true; target.medkits = MEDKITS;
         broadcast(r, { type: 'respawn', to: target.id });
       }, RESPAWN_MS);
       broadcast(r, { type: 'kill', from: shooter.id, to: target.id, fromName: shooter.name, toName: target.name });
     } else {
-      broadcast(r, { type: 'hit', from: shooter.id, to: target.id, fromName: shooter.name, toName: target.name });
+      broadcast(r, { type: 'hit', from: shooter.id, to: target.id, fromName: shooter.name, toName: target.name, interrupted });
     }
     return json(res, 200, { ok: true, name: target.name });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/heal') {
+    const b = await readBody(req);
+    const r = rooms.get(clean(b.room, 20).toLowerCase());
+    if (!r) return json(res, 404, { error: 'No existe la sala.' });
+    const p = r.players.get(clean(b.id, 40));
+    if (!p || !p.alive || r.winner) return json(res, 200, { ok: false });
+    if (p.healTimer) return json(res, 200, { ok: false, why: 'Ya te estás curando' });
+    if (p.hp >= MAX_HP) return json(res, 200, { ok: false, why: 'Tenés la vida llena' });
+    if (p.medkits <= 0) return json(res, 200, { ok: false, why: 'No te quedan botiquines' });
+    p.medkits -= 1;
+    p.healTimer = setTimeout(() => {
+      p.healTimer = null;
+      if (!p.alive) return;
+      p.hp = MAX_HP;
+      broadcast(r, { type: 'healed', to: p.id });
+    }, HEAL_MS);
+    broadcast(r, { type: 'heal', to: p.id, ms: HEAL_MS });
+    return json(res, 200, { ok: true });
   }
 
   if (req.method === 'POST' && url.pathname === '/reset') {
@@ -155,7 +182,7 @@ const server = http.createServer(async (req, res) => {
     const r = rooms.get(clean(b.room, 20).toLowerCase());
     if (!r) return json(res, 404, { error: 'No existe la sala.' });
     r.winner = null;
-    for (const p of r.players.values()) { clearTimeout(p.timer); p.hp = 100; p.score = 0; p.alive = true; }
+    for (const p of r.players.values()) { clearTimeout(p.timer); clearTimeout(p.healTimer); p.healTimer = null; p.hp = MAX_HP; p.score = 0; p.alive = true; p.medkits = MEDKITS; }
     broadcast(r, { type: 'reset' });
     return json(res, 200, { ok: true });
   }
