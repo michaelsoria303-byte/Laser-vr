@@ -22,6 +22,7 @@ input[type=text]:focus{outline:none;border-color:var(--acc)}
 .colors button.sel{border-color:#fff;box-shadow:0 0 0 3px #0b0d12 inset}
 .row{display:flex;align-items:center;gap:12px;margin-top:16px;background:var(--card);padding:14px;border-radius:12px}
 .row input{width:24px;height:24px}
+.btn:disabled{opacity:.6}
 .btn{display:block;width:100%;min-height:56px;margin-top:14px;border:0;border-radius:28px;font-size:18px;font-weight:800;background:var(--acc);color:#fff}
 .btn.sec{background:var(--card);color:var(--ink);border:2px solid #2a3140}
 .modes{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -148,7 +149,6 @@ function setMode(m) {
   mode = m; store.set('lvr_mode', m);
   $('modePick').querySelectorAll('button').forEach(b => b.classList.toggle('sel', b.dataset.m === m));
   $('colorLabel').textContent = m === 'persona' ? 'Tu color (solo para el marcador)' : 'Tu color (el de la hoja que llevás en el pecho)';
-  if (m === 'persona') loadPersonDetector().catch(() => {});
 }
 $('modePick').querySelectorAll('button').forEach(b => b.onclick = () => setMode(b.dataset.m));
 setMode(mode);
@@ -156,7 +156,7 @@ setMode(mode);
 // ---------- Detección de personas (MediaPipe, corre en el celular) ----------
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
-let personDet = null, personLoading = null;
+let personDet = null, personLoading = null, personStatus = '';
 let people = [], peopleAt = 0, lastVidTime = -1, detectBusy = false;
 function loadPersonDetector() {
   if (personDet) return Promise.resolve(personDet);
@@ -168,8 +168,9 @@ function loadPersonDetector() {
       baseOptions: { modelAssetPath: MODEL, delegate },
       runningMode: 'VIDEO', scoreThreshold: 0.35, maxResults: 4, categoryAllowlist: ['person'],
     });
-    try { personDet = await ObjectDetector.createFromOptions(files, opts('GPU')); }
-    catch { personDet = await ObjectDetector.createFromOptions(files, opts('CPU')); }
+    const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+    try { personDet = await withTimeout(ObjectDetector.createFromOptions(files, opts('GPU')), 20000); }
+    catch { personDet = await withTimeout(ObjectDetector.createFromOptions(files, opts('CPU')), 20000); }
     return personDet;
   })();
   personLoading.catch(() => { personLoading = null; });
@@ -309,25 +310,28 @@ $('play').onclick = async () => {
   room = $('room').value.trim().toLowerCase() || 'casa';
   vr = $('vr').checked;
   store.set('lvr_name', name); store.set('lvr_room', room); store.set('lvr_vr', vr);
-  err.textContent = '';
+  const btn = $('play');
+  if (btn.disabled) return;
+  const fail = (t) => { err.style.color = ''; err.textContent = t; btn.disabled = false; btn.textContent = 'Jugar'; };
+  btn.disabled = true; btn.textContent = 'Entrando…';
+  err.style.color = '#9be59b'; err.textContent = 'Conectando con el servidor…';
   try {
+    const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 60000);
     const r = await fetch('/join', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ room, id: myId, name, color: myColor }) });
+      body: JSON.stringify({ room, id: myId, name, color: myColor }), signal: ac.signal });
+    clearTimeout(tm);
     const j = await r.json();
-    if (!r.ok) { err.textContent = j.error || 'No se pudo entrar.'; return; }
+    if (!r.ok) return fail(j.error || 'No se pudo entrar.');
     room = j.room;
-  } catch { err.textContent = 'Sin conexión con el servidor.'; return; }
+  } catch { return fail('Sin conexión con el servidor. Probá de nuevo.'); }
+  err.textContent = 'Abriendo la cámara…';
   try { await startCamera($('video')); }
-  catch { err.textContent = 'No se pudo abrir la cámara. Dale permiso al navegador.'; return; }
-  if (mode === 'persona') {
-    err.style.color = '#9be59b'; err.textContent = 'Cargando el detector de personas…';
-    try {
-      await Promise.race([loadPersonDetector(), new Promise((_, rej) => setTimeout(() => rej(), 30000))]);
-      err.textContent = ''; err.style.color = '';
-    } catch {
-      err.style.color = ''; err.textContent = 'No se pudo cargar el detector de personas. Revisá la conexión o usá Hojas de color.';
-      return;
-    }
+  catch { return fail('No se pudo abrir la cámara. Dale permiso al navegador.'); }
+  err.textContent = ''; err.style.color = ''; btn.disabled = false; btn.textContent = 'Jugar';
+  if (mode === 'persona' && !personDet) {
+    personStatus = 'Cargando detector de personas…';
+    loadPersonDetector().then(() => { personStatus = ''; showToast('Detector listo'); })
+      .catch(() => { personStatus = 'No cargó el detector. Salí y probá de nuevo.'; });
   }
   beep(440, 0.05, 'sine', 0.01);
   show('game');
@@ -493,6 +497,12 @@ function drawEye(x, w, h) {
     ctx.fillText(`${pl.name}${pl.id === myId ? ' (vos)' : ''}  ${pl.score}`, x + pad * 0.6 + u * 0.035, ty);
   });
 
+  if (mode === 'persona' && personStatus) {
+    ctx.textAlign = 'center'; ctx.font = `700 ${u * 0.045}px system-ui`;
+    ctx.fillStyle = 'rgba(0,0,0,.6)'; const sw = ctx.measureText(personStatus).width + u * 0.05;
+    ctx.fillRect(cx - sw / 2, cy - box * 1.6, sw, u * 0.07);
+    ctx.fillStyle = '#ffd400'; ctx.fillText(personStatus, cx, cy - box * 1.6 + u * 0.05);
+  }
   if (now < toastUntil) {
     ctx.textAlign = 'center'; ctx.font = `800 ${u * 0.065}px system-ui`;
     ctx.fillStyle = 'rgba(0,0,0,.55)'; const tw = ctx.measureText(toast).width + u * 0.06;
