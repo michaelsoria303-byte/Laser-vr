@@ -101,6 +101,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
   <div class="cam"><video id="shirtVideo" playsinline muted autoplay style="transform:scaleX(-1)"></video><div class="aim"></div></div>
   <div style="display:flex;align-items:center;gap:12px;margin-top:14px"><div id="shirtSwatch" style="width:48px;height:48px;border-radius:12px;border:2px solid #2a3140"></div><div class="err" id="shirtMsg" style="color:#9be59b;margin:0"></div></div>
   <button class="btn" id="shirtCap">Capturar</button>
+  <button class="btn sec" id="shirtFlip">Usar la cámara de atrás (que te la saque otro)</button>
   <button class="btn sec" id="shirtDone">Listo</button>
 </section>
 
@@ -266,12 +267,21 @@ const opponents = () => state.players.filter(p => p.id !== myId && p.online);
 let stream = null;
 let streamFacing = null;
 async function startCamera(videoEl, facing = 'environment') {
-  if (stream && streamFacing !== facing) stopCamera();
+  if (stream && streamFacing !== facing) { stopCamera(); await new Promise(r => setTimeout(r, 400)); }
   if (!stream) {
+    // Algunos celulares tardan en soltar la otra cámara: se prueba varias veces, cada vez pidiendo menos.
+    const tries = [
+      { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+      { facingMode: facing },
+      { facingMode: { ideal: facing } },
+    ];
+    let lastErr;
+    for (const video of tries) {
+      try { stream = await navigator.mediaDevices.getUserMedia({ video, audio: false }); break; }
+      catch (e) { lastErr = e; await new Promise(r => setTimeout(r, 500)); }
+    }
+    if (!stream) throw lastErr;
     streamFacing = facing;
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false,
-    });
     try {
       const tr = stream.getVideoTracks()[0];
       const caps = tr.getCapabilities ? tr.getCapabilities() : {};
@@ -379,11 +389,20 @@ function showShirt() {
   $('shirtSwatch').style.background = myShirt ? labCss(myShirt) : 'transparent';
 }
 showShirt();
-$('goShirt').onclick = async () => {
-  show('shirt'); $('shirtMsg').textContent = '';
-  try { await startCamera($('shirtVideo'), 'user'); }
-  catch { $('shirtMsg').style.color = '#ff8a8a'; $('shirtMsg').textContent = 'No se pudo abrir la cámara de adelante.'; }
-};
+let shirtFacing = 'user';
+async function openShirtCam() {
+  const m = $('shirtMsg'); m.style.color = '#9be59b'; m.textContent = 'Abriendo cámara…';
+  $('shirtVideo').style.transform = shirtFacing === 'user' ? 'scaleX(-1)' : '';
+  $('shirtFlip').textContent = shirtFacing === 'user' ? 'Usar la cámara de atrás (que te la saque otro)' : 'Usar la cámara de adelante';
+  try { await startCamera($('shirtVideo'), shirtFacing); m.textContent = ''; }
+  catch (e) {
+    m.style.color = '#ff8a8a';
+    m.textContent = (e && e.name === 'NotAllowedError') ? 'El navegador no dio permiso para la cámara.'
+      : 'No se pudo abrir esa cámara. Probá con el otro botón o cerrá otras apps que usen la cámara.';
+  }
+}
+$('goShirt').onclick = () => { show('shirt'); openShirtCam(); };
+$('shirtFlip').onclick = () => { shirtFacing = shirtFacing === 'user' ? 'environment' : 'user'; openShirtCam(); };
 $('shirtCap').onclick = () => {
   const v = $('shirtVideo'), s = Math.min(v.videoWidth, v.videoHeight) * 0.3;
   const lab = v.videoWidth ? labOf(v, v.videoWidth / 2 - s / 2, v.videoHeight / 2 - s / 2, s, s) : null;

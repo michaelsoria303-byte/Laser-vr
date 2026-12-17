@@ -24,7 +24,7 @@ function publicState(r) {
     winner: r.winner,
     players: [...r.players.values()].map(p => ({
       id: p.id, name: p.name, color: p.color, hp: p.hp, score: p.score,
-      alive: p.alive, online: p.online,
+      alive: p.alive, online: p.online, shirt: p.shirt || null,
     })),
   };
 }
@@ -72,6 +72,9 @@ const server = http.createServer(async (req, res) => {
     const id = clean(b.id, 40);
     const name = clean(b.name, 16) || 'Jugador';
     const color = COLORS.includes(b.color) ? b.color : null;
+    // Color de la remera (Lab) para el modo "detectar persona"
+    const shirt = Array.isArray(b.shirt) && b.shirt.length === 3 && b.shirt.every(n => typeof n === 'number' && isFinite(n) && Math.abs(n) < 200)
+      ? b.shirt.map(n => Math.round(n * 10) / 10) : null;
     if (!id || !color) return json(res, 400, { error: 'Faltan datos.' });
     const r = getRoom(code);
     const taken = [...r.players.values()].find(p => p.id !== id && p.color === color && p.online);
@@ -79,7 +82,7 @@ const server = http.createServer(async (req, res) => {
     if (!r.players.has(id) && r.players.size >= MAX_PLAYERS) return json(res, 409, { error: 'La sala está llena.' });
     const prev = r.players.get(id);
     r.players.set(id, {
-      id, name, color,
+      id, name, color, shirt,
       hp: prev ? prev.hp : 100, score: prev ? prev.score : 0,
       alive: prev ? prev.alive : true, online: true, lastShot: 0, timer: null,
     });
