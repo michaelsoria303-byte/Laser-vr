@@ -78,6 +78,11 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
   <label for="ipd">Separación de las imágenes (gafas): <span id="ipdVal"></span></label>
   <input id="ipd" type="range" min="0" max="8" step="0.5" style="width:100%">
   <p class="sub" style="font-size:13px;margin:4px 0 0">Si con las gafas ves doble o borroso, mové esto: hacia la derecha junta las dos imágenes.</p>
+  <label for="camSel">Cámara</label>
+  <div style="display:flex;gap:8px"><select id="camSel" style="flex:1;font-size:16px;padding:12px;border-radius:12px;border:2px solid #2a3140;background:var(--card);color:var(--ink)"><option value="">Automática</option></select>
+    <button type="button" id="camFind" class="btn sec" style="width:auto;margin:0;min-height:0;padding:0 16px;font-size:15px">Buscar cámaras</button></div>
+  <p class="sub" style="font-size:13px;margin:4px 0 0">Probá las de atrás: una suele ser la <b>gran angular</b>, que ve más campo y las cosas no parecen tan cerca.</p>
+  <div class="row"><input id="fullCam" type="checkbox"><label for="fullCam" style="margin:0">Ver la imagen entera de la cámara (menos zoom, con franjas negras)</label></div>
   <label for="zoom">Tamaño de la imagen (gafas): <span id="zoomVal"></span>%</label>
   <input id="zoom" type="range" min="55" max="100" step="5" style="width:100%">
   <p class="sub" style="font-size:13px;margin:4px 0 0">Si con las gafas no ves los bordes (marcador, balas, botones), bajalo: achica la imagen para que entre toda en las lentes.</p>
@@ -180,6 +185,30 @@ $('vr').checked = store.get('lvr_vr', true);
 let ipd = store.get('lvr_ipd', 3.5);
 $('ipd').value = ipd; $('ipdVal').textContent = ipd;
 $('ipd').oninput = () => { ipd = +$('ipd').value; $('ipdVal').textContent = ipd; store.set('lvr_ipd', ipd); };
+// Cámara elegida y "imagen entera"
+let camId = store.get('lvr_cam', ''), fullCam = store.get('lvr_full', false);
+$('fullCam').checked = fullCam;
+$('fullCam').onchange = () => { fullCam = $('fullCam').checked; store.set('lvr_full', fullCam); };
+function camFit(a, b) { return fullCam ? Math.min(a, b) : Math.max(a, b); }   // entera ("contain") o recortada ("cover")
+async function listCams(ask) {
+  try {
+    if (ask) { const t = await navigator.mediaDevices.getUserMedia({ video: true }); t.getTracks().forEach(x => x.stop()); }
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+    const sel = $('camSel'); sel.innerHTML = '<option value="">Automática</option>';
+    let nb = 0, nf = 0;
+    devs.forEach(d => {
+      const back = /back|rear|trasera|environment/i.test(d.label), front = /front|frontal|user/i.test(d.label);
+      const name = back ? `Cámara de atrás ${++nb}` : front ? `Cámara de adelante ${++nf}` : (d.label || 'Cámara');
+      const o = document.createElement('option'); o.value = d.deviceId; o.textContent = name + (d.label ? ` (${d.label})` : '');
+      sel.appendChild(o);
+    });
+    sel.value = devs.some(d => d.deviceId === camId) ? camId : '';
+  } catch {}
+}
+$('camFind').onclick = () => listCams(true);
+$('camSel').onchange = () => { camId = $('camSel').value; store.set('lvr_cam', camId); stopCamera(); };
+listCams(false);
+
 let zoom = store.get('lvr_zoom', 100);
 $('zoom').value = zoom; $('zoomVal').textContent = zoom;
 $('zoom').oninput = () => { zoom = +$('zoom').value; $('zoomVal').textContent = zoom; store.set('lvr_zoom', zoom); };
@@ -320,6 +349,7 @@ async function startCamera(videoEl, facing = 'environment') {
   if (!stream) {
     // Algunos celulares tardan en soltar la otra cámara: se prueba varias veces, cada vez pidiendo menos.
     const tries = [
+      ...(facing === 'environment' && camId ? [{ deviceId: { exact: camId }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }] : []),
       { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
       { facingMode: facing },
       { facingMode: { ideal: facing } },
@@ -335,6 +365,8 @@ async function startCamera(videoEl, facing = 'environment') {
       const tr = stream.getVideoTracks()[0];
       const caps = tr.getCapabilities ? tr.getCapabilities() : {};
       if (caps.focusMode && caps.focusMode.includes('continuous')) await tr.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+      // Si la cámara permite alejar el zoom (menos de 1x), lo aleja al máximo: se ve más campo
+      if (facing === 'environment' && caps.zoom && caps.zoom.min < 1) await tr.applyConstraints({ advanced: [{ zoom: caps.zoom.min }] });
     } catch (e) {}
   }
   videoEl.srcObject = stream;
@@ -367,7 +399,7 @@ function moveAim(dx, dy) {
 function aimPoint(videoEl) {
   const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
   const ew = vr ? innerWidth / 2 : innerWidth, eh = innerHeight;
-  const sc = Math.max(ew / vw, eh / vh);
+  const sc = camFit(ew / vw, eh / vh);
   return { x: vw / 2 + aimOff.x * ew / sc, y: vh / 2 + aimOff.y * eh / sc };
 }
 
@@ -478,7 +510,7 @@ function dropScreen(x, w, h, u, vw, vh) {
   const ang = 40 + (groundAng - 40) * ease;                         // baja desde el cielo hasta el piso
   const cx = x + w / 2, cy = h / 2;
   if (hasCompass() && vw) {
-    const sc = Math.max(w / vw, h / vh), ppd = vw * sc / CAM_HFOV;
+    const sc = camFit(w / vw, h / vh), ppd = vw * sc / CAM_HFOV;
     const diff = ((bearing - heading + 540) % 360) - 180;
     const size = Math.atan2(BOX_M, dist) * deg * ppd;
     return { x: cx + diff * ppd, y: cy - (ang - elev) * ppd, k, diff, half: (w / 2) / ppd, size, dist };
@@ -772,6 +804,7 @@ $('play').onclick = async () => {
   }
   beep(440, 0.05, 'sine', 0.01);
   show('game');
+  try { history.pushState({ juego: 1 }, ''); } catch {}
   try { await document.documentElement.requestFullscreen(); } catch {}
   try { await screen.orientation.lock('landscape'); } catch {}
   connect();
@@ -889,6 +922,15 @@ $('cv').addEventListener('pointermove', (e) => {
   moveAim((e.movementX || 0) / ew, (e.movementY || 0) / innerHeight);
 });
 const keyAim = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+// ---------- Botón "Atrás" de controles tipo control remoto (ej. el del Chromecast) ----------
+// En vez de salir de la página, el botón Atrás recarga el arma.
+addEventListener('popstate', () => {
+  if (!$('game').classList.contains('on')) return;
+  try { history.pushState({ juego: 1 }, ''); } catch {}
+  const act = binds.back || 'reload';
+  if (act === 'heal') useMedkit(); else if (act === 'fire') fire(); else reload();
+});
+
 // ---------- Botones configurables ----------
 // Cada botón se guarda como "pad:3" (botón 3 del mando) o "key:Enter" (si el mando manda teclas).
 let binds = store.get('lvr_binds', {});   // { fire: 'pad:7', heal: 'pad:1' }
@@ -998,7 +1040,7 @@ function drawEye(x, w, h) {
   ctx.beginPath(); ctx.rect(x, 0, w, h); ctx.clip();
   if (vw) {
     // "cover": recorta el video para llenar el ojo sin deformarlo
-    const sc = Math.max(w / vw, h / vh), dw = vw * sc, dh = vh * sc;
+    const sc = camFit(w / vw, h / vh), dw = vw * sc, dh = vh * sc;
     ctx.drawImage(v, x + (w - dw) / 2, (h - dh) / 2, dw, dh);
   }
   const now = performance.now(), p = me(), cx = x + w / 2, cy = h / 2, u = Math.min(w, h);
@@ -1013,23 +1055,23 @@ function drawEye(x, w, h) {
 
   // Recuadro de la cintura para arriba de las personas detectadas
   if (mode === 'persona' && vw && now - peopleAt < 400) {
-    const sc = Math.max(w / vw, h / vh), ox = x + (w - vw * sc) / 2, oy = (h - vh * sc) / 2;
+    const sc = camFit(w / vw, h / vh), ox = x + (w - vw * sc) / 2, oy = (h - vh * sc) / 2;
     ctx.lineWidth = Math.max(2, u * 0.005); ctx.strokeStyle = 'rgba(255,60,80,.8)';
     chests.forEach(b => ctx.strokeRect(ox + b.x * sc, oy + b.y * sc, b.w * sc, b.h * sc));
   }
 
   // Mira: el cuadrado es la zona que se analiza (se mueve con el joystick)
   const target = detectCache;
-  const box = vw ? 0.12 * Math.min(vw, vh) * Math.max(w / vw, h / vh) : u * 0.12;
+  const box = vw ? 0.12 * Math.min(vw, vh) * camFit(w / vw, h / vh) : u * 0.12;
   const ax = cx + aimOff.x * w, ay = cy + aimOff.y * h;
   if (x === 0) {
     let lp = null;
-    if (laserOn() && laser.end && vw) { const sc = Math.max(w / vw, h / vh); lp = { x: x + (w - vw * sc) / 2 + laser.end.x * sc, y: (h - vh * sc) / 2 + laser.end.y * sc }; }
+    if (laserOn() && laser.end && vw) { const sc = camFit(w / vw, h / vh); lp = { x: x + (w - vw * sc) / 2 + laser.end.x * sc, y: (h - vh * sc) / 2 + laser.end.y * sc }; }
     drawDrop(x, w, h, u, vw, vh, laserOn() ? -1e4 : ax, laserOn() ? -1e4 : ay, lp);
   }
   if (laserOn() && vw) {
     // Rayo láser que sale de la punta del mando real
-    const sc = Math.max(w / vw, h / vh), ox = x + (w - vw * sc) / 2, oy = (h - vh * sc) / 2;
+    const sc = camFit(w / vw, h / vh), ox = x + (w - vw * sc) / 2, oy = (h - vh * sc) / 2;
     const P = (q) => ({ x: ox + q.x * sc, y: oy + q.y * sc });
     const a = P(laser.ap);
     let e;
