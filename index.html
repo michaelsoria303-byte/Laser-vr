@@ -75,6 +75,9 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
   <button class="btn sec" id="goLaserCal" type="button" style="display:none">Calibrar el mando</button>
 
   <div class="row"><input id="vr" type="checkbox" checked><label for="vr" style="margin:0">Modo gafas VR (pantalla partida)</label></div>
+  <label for="ipd">Separación de las imágenes (gafas): <span id="ipdVal"></span></label>
+  <input id="ipd" type="range" min="0" max="8" step="0.5" style="width:100%">
+  <p class="sub" style="font-size:13px;margin:4px 0 0">Si con las gafas ves doble o borroso, mové esto: hacia la derecha junta las dos imágenes.</p>
 
   <div class="err" id="err"></div>
   <button class="btn" id="play">Jugar</button>
@@ -170,6 +173,10 @@ if (!myId) { myId = Math.random().toString(36).slice(2, 12); store.set('lvr_id',
 $('name').value = store.get('lvr_name', '');
 $('room').value = store.get('lvr_room', 'casa');
 $('vr').checked = store.get('lvr_vr', true);
+// Separación de las imágenes (en % del ancho): acerca cada ojo al centro para que coincida con las lentes
+let ipd = store.get('lvr_ipd', 3.5);
+$('ipd').value = ipd; $('ipdVal').textContent = ipd;
+$('ipd').oninput = () => { ipd = +$('ipd').value; $('ipdVal').textContent = ipd; store.set('lvr_ipd', ipd); };
 
 function show(id) { document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id)); }
 
@@ -974,7 +981,9 @@ $('again').onclick = async () => {
 
 // ---------- Dibujo ----------
 const cv = $('cv'), ctx = cv.getContext('2d');
-function fit() { cv.width = innerWidth; cv.height = innerHeight; }
+// El lienzo usa la resolución real de la pantalla (antes se dibujaba a menos píxeles y se veía pixelado)
+const DPR = Math.min(2, devicePixelRatio || 1);
+function fit() { cv.width = Math.round(innerWidth * DPR); cv.height = Math.round(innerHeight * DPR); }
 addEventListener('resize', fit); fit();
 
 function drawEye(x, w, h) {
@@ -1189,8 +1198,15 @@ function loop(t) {
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
   if (vr) {
     // Dibuja un ojo y lo copia al otro (la mitad de trabajo)
-    drawEye(0, W / 2, H); ctx.drawImage(cv, 0, 0, W / 2, H, W / 2, 0, W / 2, H);
-    ctx.fillStyle = '#000'; ctx.fillRect(W / 2 - 2, 0, 4, H);
+    // Dibuja un ojo y lo copia al otro (la mitad de trabajo), corridos hacia el centro según la separación
+    const d = Math.round(W * ipd / 100 / 2);
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W / 2, H); ctx.clip(); ctx.translate(d, 0);
+    drawEye(0, W / 2, H); ctx.restore();
+    ctx.save(); ctx.beginPath(); ctx.rect(W / 2, 0, W / 2, H); ctx.clip();
+    ctx.fillStyle = '#000'; ctx.fillRect(W / 2, 0, W / 2, H);
+    if (W / 2 - 2 * d > 0) ctx.drawImage(cv, 2 * d, 0, W / 2 - 2 * d, H, W / 2, 0, W / 2 - 2 * d, H);
+    ctx.restore();
+    ctx.fillStyle = '#000'; ctx.fillRect(W / 2 - 2 * DPR, 0, 4 * DPR, H);
   } else {
     drawEye(0, W, H);
   }
