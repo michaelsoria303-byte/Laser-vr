@@ -7,6 +7,7 @@ const path = require('path');
 const PORT = process.env.PORT || 3000;
 const COLORS = ['rojo', 'azul', 'verde', 'amarillo'];
 const MAX_HP = 200;       // vida de cada jugador
+const VEST = 200;         // protección del chaleco antibalas (viene en los airdrops)
 const DAMAGE = 25;        // 8 disparos para eliminar
 const RESPAWN_MS = 5000;  // tiempo fuera de juego
 const GOAL = 10;          // puntos para ganar
@@ -25,12 +26,12 @@ function getRoom(code) {
 
 function publicState(r) {
   return {
-    goal: GOAL, maxHp: MAX_HP, drop: r.drop,
+    goal: GOAL, maxHp: MAX_HP, vest: VEST, drop: r.drop,
     winner: r.winner,
     players: [...r.players.values()].map(p => ({
       id: p.id, name: p.name, color: p.color, hp: p.hp, score: p.score,
       alive: p.alive, online: p.online, shirt: p.shirt || null,
-      medkits: p.medkits, healing: !!p.healTimer,
+      medkits: p.medkits, healing: !!p.healTimer, armor: p.armor || 0,
     })),
   };
 }
@@ -91,7 +92,7 @@ const server = http.createServer(async (req, res) => {
       id, name, color, shirt,
       hp: prev ? prev.hp : MAX_HP, score: prev ? prev.score : 0,
       alive: prev ? prev.alive : true, online: true, lastShot: 0, timer: prev ? prev.timer : null,
-      medkits: prev ? prev.medkits : MEDKITS, healTimer: prev ? prev.healTimer : null,
+      medkits: prev ? prev.medkits : MEDKITS, healTimer: prev ? prev.healTimer : null, armor: prev ? prev.armor : 0,
     });
     broadcast(r, { type: 'join', name });
     return json(res, 200, { ok: true, room: code });
@@ -140,7 +141,11 @@ const server = http.createServer(async (req, res) => {
     shooter.lastShot = now;
     const target = [...r.players.values()].find(p => p.color === b.color && p.id !== shooter.id && p.online);
     if (!target || !target.alive) return json(res, 200, { ok: false });
-    target.hp = Math.max(0, target.hp - DAMAGE);
+    // El chaleco absorbe el daño primero
+    let dmg = DAMAGE;
+    const absorbed = Math.min(target.armor || 0, dmg);
+    target.armor = (target.armor || 0) - absorbed; dmg -= absorbed;
+    target.hp = Math.max(0, target.hp - dmg);
     const interrupted = !!target.healTimer;
     if (target.healTimer) { clearTimeout(target.healTimer); target.healTimer = null; }
     if (target.hp === 0) {
@@ -149,12 +154,12 @@ const server = http.createServer(async (req, res) => {
       if (shooter.score >= GOAL) r.winner = shooter.name;
       clearTimeout(target.timer);
       target.timer = setTimeout(() => {
-        target.hp = MAX_HP; target.alive = true; target.medkits = MEDKITS;
+        target.hp = MAX_HP; target.alive = true; target.medkits = MEDKITS; target.armor = 0;
         broadcast(r, { type: 'respawn', to: target.id });
       }, RESPAWN_MS);
       broadcast(r, { type: 'kill', from: shooter.id, to: target.id, fromName: shooter.name, toName: target.name });
     } else {
-      broadcast(r, { type: 'hit', from: shooter.id, to: target.id, fromName: shooter.name, toName: target.name, interrupted });
+      broadcast(r, { type: 'hit', from: shooter.id, to: target.id, fromName: shooter.name, toName: target.name, interrupted, armor: absorbed > 0 });
     }
     return json(res, 200, { ok: true, name: target.name });
   }
@@ -187,6 +192,7 @@ const server = http.createServer(async (req, res) => {
     if (!p || !p.alive || !r.drop || r.drop.id !== b.drop) return json(res, 200, { ok: false });
     r.drop = null;
     r.nextDrop = Date.now() + rand(DROP_EVERY);
+    p.armor = VEST;                                  // chaleco antibalas nuevo
     broadcast(r, { type: 'grab', to: p.id, name: p.name });
     return json(res, 200, { ok: true });
   }
@@ -196,7 +202,7 @@ const server = http.createServer(async (req, res) => {
     const r = rooms.get(clean(b.room, 20).toLowerCase());
     if (!r) return json(res, 404, { error: 'No existe la sala.' });
     r.winner = null;
-    for (const p of r.players.values()) { clearTimeout(p.timer); clearTimeout(p.healTimer); p.healTimer = null; p.hp = MAX_HP; p.score = 0; p.alive = true; p.medkits = MEDKITS; }
+    for (const p of r.players.values()) { clearTimeout(p.timer); clearTimeout(p.healTimer); p.healTimer = null; p.hp = MAX_HP; p.score = 0; p.alive = true; p.medkits = MEDKITS; p.armor = 0; }
     broadcast(r, { type: 'reset' });
     return json(res, 200, { ok: true });
   }
@@ -212,7 +218,7 @@ setInterval(() => {
     const online = [...r.players.values()].filter(p => p.online).length;
     if (r.drop && now > r.drop.until) { r.drop = null; r.nextDrop = now + rand(DROP_EVERY); broadcast(r, { type: 'dropgone' }); }
     if (!r.drop && !r.winner && online >= 1 && now > r.nextDrop) {
-      r.drop = { id: Math.random().toString(36).slice(2, 8), bearing: Math.round(Math.random() * 360), at: now, until: now + DROP_LIFE,
+      r.drop = { id: Math.random().toString(36).slice(2, 8), bearing: Math.round(Math.random() * 360), dist: Math.round((2 + Math.random() * 3) * 10) / 10, at: now, until: now + DROP_LIFE,
         sx: 0.15 + Math.random() * 0.7 };   // posición en pantalla para celulares sin brújula
       broadcast(r, { type: 'drop' });
     }
