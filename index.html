@@ -35,8 +35,8 @@ input[type=text]:focus{outline:none;border-color:var(--acc)}
 #game{padding:0;background:#000}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
 #calib .cam{position:relative;border-radius:14px;overflow:hidden;background:#000;aspect-ratio:4/3;margin-top:10px}
-#calib video,#shirt video{width:100%;height:100%;object-fit:cover}
-#calib .aim,#shirt .aim{position:absolute;left:50%;top:50%;width:70px;height:70px;margin:-35px 0 0 -35px;border:3px solid #fff;border-radius:10px;box-shadow:0 0 0 2px #000}
+#calib video,#shirt video,#lcal video{width:100%;height:100%;object-fit:cover}
+#calib .aim,#shirt .aim,#lcal .aim{position:absolute;left:50%;top:50%;width:70px;height:70px;margin:-35px 0 0 -35px;border:3px solid #fff;border-radius:10px;box-shadow:0 0 0 2px #000}
 #calib .colors button{height:56px}
 .exit{position:fixed;top:max(10px,env(safe-area-inset-top));right:10px;z-index:5;background:rgba(0,0,0,.55);color:#fff;border:1px solid #555;border-radius:20px;padding:8px 14px;font-weight:700}
 .overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;background:rgba(0,0,0,.8);z-index:6;text-align:center;padding:20px}
@@ -71,17 +71,23 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
     <p class="sub" id="shirtInfo" style="margin:8px 0 0"></p>
   </div>
 
+  <div class="row"><input id="laser" type="checkbox"><label for="laser" style="margin:0">Mira láser con el mando (2 cintas de color)</label></div>
+  <button class="btn sec" id="goLaserCal" type="button" style="display:none">Calibrar el mando</button>
+
   <div class="row"><input id="vr" type="checkbox" checked><label for="vr" style="margin:0">Modo gafas VR (pantalla partida)</label></div>
 
   <div class="err" id="err"></div>
   <button class="btn" id="play">Jugar</button>
   <button class="btn sec" id="goCalib">Calibrar colores</button>
+  <button class="btn sec" id="goPad" type="button">Configurar botones del mando</button>
 
   <ul class="tips">
     <li>Usen hojas de colores fuertes y lisas, tamaño A4 o más grande.</li>
     <li>Con luz pareja anda mejor. Si falla, tocá <b>Calibrar colores</b>.</li>
     <li>Disparás con el gatillo o tocando la pantalla. El joystick mueve la mira.</li>
     <li><b>Botiquín:</b> botones B, X o Y del mando, o el botón ✚ de la pantalla. Tarda 5 segundos y te deja la vida llena; si te pegan mientras te curás, se corta.</li>
+    <li>Cargador de 30 balas y 90 de repuesto. Recargás con el botón ↻ o el que configures (tarda 2 segundos).</li>
+    <li><b>Airdrops:</b> cada tanto cae una caja con 60 balas en una dirección del mundo real. Seguí la flecha, apuntale y mantené la mira encima 1 segundo para agarrarla.</li>
     <li>Tenés 200 de vida y 3 botiquines por vida. Cada disparo saca 25. El primero en llegar a 10 puntos gana.</li>
   </ul>
 </section>
@@ -106,6 +112,30 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
   <button class="btn sec" id="shirtDone">Listo</button>
 </section>
 
+<section id="lcal" class="screen">
+  <h1 style="font-size:30px">Calibrar el mando</h1>
+  <p class="sub">Pegá una cinta de color en la <b>punta</b> del mando y otra de <b>otro color</b> en la <b>parte de atrás</b> (lo más separadas posible). Que no sean del color de las hojas de los jugadores. Apuntá el cuadrado a cada cinta y tocá su botón.</p>
+  <div class="cam"><video id="lcalVideo" playsinline muted autoplay></video><div class="aim"></div></div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px">
+    <button class="btn" id="lcalFront" style="margin:0">Cinta de la punta</button>
+    <button class="btn" id="lcalBack" style="margin:0">Cinta de atrás</button>
+  </div>
+  <div style="display:flex;gap:12px;align-items:center;margin-top:12px"><div id="lcalSw1" style="width:40px;height:40px;border-radius:10px;border:2px solid #2a3140"></div><div id="lcalSw2" style="width:40px;height:40px;border-radius:10px;border:2px solid #2a3140"></div><div class="err" id="lcalMsg" style="color:#9be59b;margin:0"></div></div>
+  <button class="btn sec" id="lcalDone">Listo</button>
+</section>
+
+<section id="pad" class="screen">
+  <h1 style="font-size:30px">Botones del mando</h1>
+  <p class="sub">Prendé el mando y conectalo por Bluetooth al celular. Después apretá el botón que te pida.</p>
+  <div class="card" style="background:var(--card);border-radius:16px;padding:18px;margin-top:10px">
+    <div id="padStep" style="font-size:22px;font-weight:800">Apretá el botón para DISPARAR</div>
+    <div id="padSeen" class="sub" style="margin-top:8px">Esperando el mando…</div>
+  </div>
+  <p class="sub" id="padSummary" style="margin-top:12px"></p>
+  <button class="btn sec" id="padRedo">Empezar de nuevo</button>
+  <button class="btn" id="padDone">Listo</button>
+</section>
+
 <section id="game" class="screen">
   <canvas id="cv"></canvas>
   <button class="exit" id="exit">Salir</button>
@@ -124,7 +154,7 @@ const COLORS = {
 };
 const TOL = 22;             // tolerancia de tono en grados
 const HIT_FRACTION = 0.28;  // parte del cuadrado que tiene que ser del color
-const MAG = 12, RELOAD_MS = 1600;
+const MAG = 30, RESERVE = 90, RELOAD_MS = 2000, DROP_AMMO = 60;   // cargador de 30, 3 cargadores de repuesto
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -361,6 +391,178 @@ function averageHue(videoEl) {
   return Math.round(h);
 }
 
+// ---------- Brújula (para ubicar los airdrops en el mundo real) ----------
+const CAM_HFOV = 65;   // ángulo horizontal aproximado de la cámara de atrás
+let heading = null, elev = 0, compassAt = 0;
+function onOrient(e) {
+  let a = e.alpha;
+  if (a == null) return;
+  if (e.webkitCompassHeading != null) a = 360 - e.webkitCompassHeading;     // iPhone
+  else if (!(e.absolute || e.type === 'deviceorientationabsolute')) return;  // sin norte real no sirve
+  const r = Math.PI / 180, ca = Math.cos(a * r), sa = Math.sin(a * r), cb = Math.cos((e.beta || 0) * r), sb = Math.sin((e.beta || 0) * r), cg = Math.cos((e.gamma || 0) * r), sg = Math.sin((e.gamma || 0) * r);
+  // Hacia dónde mira la cámara de atrás (eje -Z del celular) en coordenadas del mundo
+  const vx = -(ca * sg + sa * sb * cg), vy = -(sa * sg - ca * sb * cg), vz = -(cb * cg);
+  const hd = (Math.atan2(vx, vy) * 180 / Math.PI + 360) % 360;
+  if (heading == null || performance.now() - compassAt > 1000) heading = hd;
+  else { const d = ((hd - heading + 540) % 360) - 180; heading = (heading + d * 0.35 + 360) % 360; }
+  elev = elev * 0.6 + Math.asin(Math.max(-1, Math.min(1, vz))) * 180 / Math.PI * 0.4;
+  compassAt = performance.now();
+}
+addEventListener('deviceorientationabsolute', onOrient);
+addEventListener('deviceorientation', onOrient);
+const hasCompass = () => heading != null && performance.now() - compassAt < 2000;
+
+// ---------- Airdrops ----------
+let dropSeen = null, dropSeenAt = 0, grabHold = 0, grabbing = false, dropOnAim = false, lastDropT = 0;
+const FALL_MS = 5000;
+function dropScreen(x, w, h, u, vw, vh) {
+  const d = state.drop; if (!d) return null;
+  if (dropSeen !== d.id) { dropSeen = d.id; dropSeenAt = performance.now(); }
+  const k = Math.min(1, (performance.now() - dropSeenAt) / FALL_MS);
+  const cx = x + w / 2, cy = h / 2;
+  if (hasCompass() && vw) {
+    const sc = Math.max(w / vw, h / vh), ppd = vw * sc / CAM_HFOV;
+    const diff = ((d.bearing - heading + 540) % 360) - 180;
+    const target = 22 - k * 30;              // baja desde arriba hasta un poco abajo del horizonte
+    return { x: cx + diff * ppd, y: cy - (target - elev) * ppd, k, diff, half: (w / 2) / ppd };
+  }
+  return { x: x + d.sx * w, y: h * (0.05 + k * 0.5), k, diff: 0, half: 999 };
+}
+function drawDrop(x, w, h, u, vw, vh, ax, ay, laserPt) {
+  const p = dropScreen(x, w, h, u, vw, vh);
+  dropOnAim = false;
+  if (!p) return;
+  const s = u * 0.06;
+  if (Math.abs(p.diff) > p.half * 0.95) {
+    // Fuera de la vista: flecha en el borde
+    const right = p.diff > 0, ex = right ? x + w - u * 0.06 : x + u * 0.06, ey = h * 0.42;
+    ctx.fillStyle = '#ffb020'; ctx.beginPath();
+    ctx.moveTo(ex + (right ? s * 0.7 : -s * 0.7), ey); ctx.lineTo(ex, ey - s * 0.6); ctx.lineTo(ex, ey + s * 0.6); ctx.fill();
+    ctx.font = `800 ${u * 0.035}px system-ui`; ctx.textAlign = right ? 'right' : 'left'; ctx.fillStyle = '#fff';
+    ctx.fillText('AIRDROP', right ? ex - s * 0.3 : ex + s * 0.3, ey + u * 0.012);
+    return;
+  }
+  ctx.save(); ctx.translate(p.x, p.y);
+  if (p.k < 1) {                                  // paracaídas mientras cae
+    ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = Math.max(1, s * 0.04);
+    ctx.beginPath(); ctx.moveTo(-s * 0.5, -s * 0.5); ctx.lineTo(-s * 1.1, -s * 2.1); ctx.moveTo(s * 0.5, -s * 0.5); ctx.lineTo(s * 1.1, -s * 2.1); ctx.stroke();
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = i % 2 ? '#fff' : '#ff7a1a'; ctx.beginPath();
+      ctx.moveTo(0, -s * 2.1); ctx.arc(0, -s * 2.1, s * 1.4, Math.PI + i * Math.PI / 4, Math.PI + (i + 1) * Math.PI / 4); ctx.fill();
+    }
+  }
+  ctx.fillStyle = '#9a6a3a'; ctx.fillRect(-s * 0.6, -s * 0.5, s * 1.2, s);           // caja
+  ctx.fillStyle = '#6e4b28'; ctx.fillRect(-s * 0.6, -s * 0.08, s * 1.2, s * 0.16); ctx.fillRect(-s * 0.08, -s * 0.5, s * 0.16, s);
+  ctx.strokeStyle = '#ffb020'; ctx.lineWidth = s * 0.06; ctx.strokeRect(-s * 0.6, -s * 0.5, s * 1.2, s);
+  ctx.restore();
+  // ¿Apuntás a la caja? Mantené la mira encima para agarrarla
+  const pts = [{ x: ax, y: ay }]; if (laserPt) pts.push(laserPt);
+  dropOnAim = pts.some(q => Math.abs(q.x - p.x) < s * 1.1 && Math.abs(q.y - p.y) < s * 1.1);
+  if (dropOnAim && grabHold > 0) {
+    ctx.strokeStyle = '#ffd400'; ctx.lineWidth = s * 0.15; ctx.beginPath();
+    ctx.arc(p.x, p.y, s * 1.2, -Math.PI / 2, -Math.PI / 2 + Math.min(1, grabHold / 1200) * Math.PI * 2); ctx.stroke();
+  }
+}
+async function tickDrop(dt) {
+  const p = me();
+  if (!state.drop || !dropOnAim || !p || !p.alive) { grabHold = 0; return; }
+  grabHold += dt;
+  if (grabHold >= 1200 && !grabbing) {
+    grabbing = true;
+    try { await fetch('/grab', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ room, id: myId, drop: state.drop.id }) }); } catch {}
+    grabbing = false; grabHold = 0;
+  }
+}
+
+// ---------- Mira láser: la cámara sigue el mando por 2 cintas de color ----------
+let laserMode = store.get('lvr_laser', false);
+let tips = store.get('lvr_tips', {});           // { front: tono, back: tono }
+$('laser').checked = laserMode;
+function showLaserUI() { $('goLaserCal').style.display = $('laser').checked ? '' : 'none'; }
+$('laser').onchange = () => { laserMode = $('laser').checked; store.set('lvr_laser', laserMode); showLaserUI(); };
+showLaserUI();
+const hueCss = (h) => `hsl(${h},90%,50%)`;
+function showTips() {
+  $('lcalSw1').style.background = tips.front != null ? hueCss(tips.front) : 'transparent';
+  $('lcalSw2').style.background = tips.back != null ? hueCss(tips.back) : 'transparent';
+}
+$('goLaserCal').onclick = async () => {
+  show('lcal'); showTips(); $('lcalMsg').textContent = '';
+  try { await startCamera($('lcalVideo'), 'environment'); }
+  catch { $('lcalMsg').style.color = '#ff8a8a'; $('lcalMsg').textContent = 'No se pudo abrir la cámara.'; }
+};
+function capTip(which) {
+  const h = averageHue($('lcalVideo')), m = $('lcalMsg');
+  if (h == null) { m.style.color = '#ff8a8a'; m.textContent = 'No veo un color fuerte. Acercá la cinta al cuadrado.'; return; }
+  const other = which === 'front' ? tips.back : tips.front;
+  if (other != null && hueDist(h, other) < 30) { m.style.color = '#ff8a8a'; m.textContent = 'Las dos cintas tienen un color muy parecido. Usá colores distintos.'; return; }
+  tips[which] = h; store.set('lvr_tips', tips); showTips();
+  m.style.color = '#9be59b'; m.textContent = which === 'front' ? 'Punta guardada.' : 'Parte de atrás guardada.';
+}
+$('lcalFront').onclick = () => capTip('front');
+$('lcalBack').onclick = () => capTip('back');
+$('lcalDone').onclick = () => { stopCamera(); show('start'); };
+
+// Busca las dos cintas en una versión chiquita de la imagen (160x90).
+const LW = 160, LH = 90;
+const lcv = document.createElement('canvas'); lcv.width = LW; lcv.height = LH;
+const lctx = lcv.getContext('2d', { willReadFrequently: true });
+let laser = { ok: false, at: 0, a: null, b: null, end: null, color: null, who: null };
+let lastLaser = 0;
+function trackLaser(v) {
+  const vw = v.videoWidth, vh = v.videoHeight;
+  if (!vw || tips.front == null || tips.back == null) { laser.ok = false; return; }
+  lctx.drawImage(v, 0, 0, LW, LH);
+  const px = lctx.getImageData(0, 0, LW, LH).data;
+  let ax = 0, ay = 0, an = 0, bx = 0, by = 0, bn = 0;
+  const hsv = new Float32Array(LW * LH * 3);
+  for (let i = 0, k = 0; i < px.length; i += 4, k += 3) {
+    const [h, sat, val] = rgb2hsv(px[i], px[i + 1], px[i + 2]);
+    hsv[k] = h; hsv[k + 1] = sat; hsv[k + 2] = val;
+    if (sat < 0.42 || val < 0.2) continue;
+    const x = (i >> 2) % LW, y = ((i >> 2) / LW) | 0;
+    if (hueDist(h, tips.front) <= 14) { ax += x; ay += y; an++; }
+    else if (hueDist(h, tips.back) <= 14) { bx += x; by += y; bn++; }
+  }
+  if (an < 4 || bn < 4) { if (performance.now() - laser.at > 300) laser.ok = false; return; }
+  const A = { x: ax / an, y: ay / an }, B = { x: bx / bn, y: by / bn };
+  // suavizado para que el láser no tiemble
+  const sm = (o, n) => o ? { x: o.x * 0.45 + n.x * 0.55, y: o.y * 0.45 + n.y * 0.55 } : n;
+  laser.a = sm(laser.ok && laser.a, A); laser.b = sm(laser.ok && laser.b, B);
+  let dx = laser.a.x - laser.b.x, dy = laser.a.y - laser.b.y; const len = Math.hypot(dx, dy);
+  if (len < 2) { laser.ok = false; return; }
+  dx /= len; dy /= len;
+  const sx = vw / LW, sy = vh / LH;
+  // Recorre el rayo desde la punta hasta el borde buscando un objetivo
+  let end = null, color = null, who = null, run = 0, runColor = null;
+  const startT = Math.max(4, len * 0.3);
+  for (let t = startT; t < 400; t += 0.75) {
+    const x = laser.a.x + dx * t, y = laser.a.y + dy * t;
+    if (x < 0 || y < 0 || x >= LW || y >= LH) { end = { x: Math.max(0, Math.min(LW, x)), y: Math.max(0, Math.min(LH, y)) }; break; }
+    if (mode === 'persona') {
+      const vx = x * sx, vy = y * sy;
+      const c = chests.find(c => vx >= c.x && vx <= c.x + c.w && vy >= c.y && vy <= c.y + c.h);
+      if (c) {
+        end = { x, y };
+        const lab = labOf(v, c.x + c.w * 0.2, c.y + c.h * 0.2, c.w * 0.6, c.h * 0.6);
+        const p = whoIs(lab); if (p) { who = p; color = p.color; } else who = '¿?';
+        break;
+      }
+    } else {
+      const k = ((y | 0) * LW + (x | 0)) * 3, h = hsv[k], sat = hsv[k + 1], val = hsv[k + 2];
+      let hitC = null;
+      if (sat >= 0.42 && val >= 0.22) for (const c in COLORS) if (c !== myColor && hueDist(h, hueOf(c)) <= TOL && byColor(c)) { hitC = c; break; }
+      if (hitC && hitC === runColor) run++; else { run = hitC ? 1 : 0; runColor = hitC; }
+      if (run >= 3) { end = { x, y }; color = hitC; break; }
+    }
+  }
+  laser.ok = true; laser.at = performance.now();
+  laser.end = end ? { x: end.x * sx, y: end.y * sy } : null;
+  laser.ap = { x: laser.a.x * sx, y: laser.a.y * sy };
+  laser.color = color; laser.who = who;
+}
+const laserOn = () => laserMode && laser.ok && performance.now() - laser.at < 400;
+
 // ---------- Calibración ----------
 $('goCalib').onclick = async () => {
   show('calib');
@@ -429,18 +631,20 @@ function beep(freq, dur, type = 'square', vol = 0.15) {
 
 // ---------- Partida ----------
 let room = 'casa', es = null, state = { players: [], goal: 10, winner: null };
-let ammo = MAG, reloadUntil = 0, flashUntil = 0, hurtUntil = 0, toast = '', toastUntil = 0, vr = true;
+let ammo = MAG, reserve = RESERVE, reloadPending = false, reloadUntil = 0, flashUntil = 0, hurtUntil = 0, toast = '', toastUntil = 0, vr = true;
 
 const me = () => state.players.find(p => p.id === myId);
 const byColor = (c) => state.players.find(p => p.color === c && p.id !== myId && p.online);
 
 $('play').onclick = async () => {
+  try { if (window.DeviceOrientationEvent && DeviceOrientationEvent.requestPermission) DeviceOrientationEvent.requestPermission().catch(() => {}); } catch {}
   const name = $('name').value.trim();
   const err = $('err');
   if (!name) { err.textContent = 'Poné tu nombre.'; return; }
   room = $('room').value.trim().toLowerCase() || 'casa';
   vr = $('vr').checked;
   store.set('lvr_name', name); store.set('lvr_room', room); store.set('lvr_vr', vr);
+  if (laserMode && (tips.front == null || tips.back == null)) { err.style.color = ''; err.textContent = 'Primero tocá "Calibrar el mando".'; return; }
   if (mode === 'persona' && !myShirt) { err.style.color = ''; err.textContent = 'Primero tocá "Registrar mi remera".'; return; }
   const btn = $('play');
   if (btn.disabled) return;
@@ -470,7 +674,7 @@ $('play').onclick = async () => {
   try { await document.documentElement.requestFullscreen(); } catch {}
   try { await screen.orientation.lock('landscape'); } catch {}
   connect();
-  ammo = MAG;
+  refillAmmo();
   requestAnimationFrame(loop);
 };
 
@@ -492,12 +696,18 @@ function connect() {
       showToast(ev.type === 'kill' ? `¡Eliminaste a ${ev.toName}!` : `¡Le diste a ${ev.toName}!`);
       beep(ev.type === 'kill' ? 880 : 660, 0.15, 'triangle', 0.2);
     }
-    if (ev.type === 'respawn' && ev.to === myId) { ammo = MAG; healUntil = 0; showToast('¡Volviste!'); }
+    if (ev.type === 'respawn' && ev.to === myId) { refillAmmo(); healUntil = 0; showToast('¡Volviste!'); }
     if (ev.type === 'heal' && ev.to === myId) { healStart = performance.now(); healUntil = healStart + ev.ms; beep(520, 0.2, 'sine', 0.12); }
     if (ev.type === 'healed' && ev.to === myId) { healUntil = 0; showToast('¡Vida llena!'); beep(990, 0.25, 'sine', 0.15); }
     if (ev.type === 'hit' && ev.to === myId && ev.interrupted) { healUntil = 0; showToast('¡Te cortaron la curación!'); }
     if (ev.type === 'kill' && ev.to === myId) healUntil = 0;
-    if (ev.type === 'reset') { ammo = MAG; healUntil = 0; $('win').classList.remove('on'); }
+    if (ev.type === 'drop') { showToast(hasCompass() ? '¡Cayó un airdrop! Buscá la flecha' : '¡Cayó un airdrop!'); beep(880, 0.12, 'triangle', 0.15); setTimeout(() => beep(660, 0.12, 'triangle', 0.15), 140); }
+    if (ev.type === 'grab') {
+      if (ev.to === myId) { reserve += DROP_AMMO; showToast(`¡Airdrop! +${DROP_AMMO} balas`); beep(1046, 0.25, 'triangle', 0.2); }
+      else showToast(`${ev.name} agarró el airdrop`);
+    }
+    if (ev.type === 'dropgone') showToast('El airdrop desapareció');
+    if (ev.type === 'reset') { refillAmmo(); healUntil = 0; $('win').classList.remove('on'); }
     if (data.winner) { $('winText').textContent = `¡Ganó ${data.winner}!`; $('win').classList.add('on'); }
   };
   es.onerror = () => {
@@ -516,18 +726,35 @@ function connect() {
 
 function showToast(t) { toast = t; toastUntil = performance.now() + 1600; }
 
+function refillAmmo() { ammo = MAG; reserve = RESERVE; reloadPending = false; reloadUntil = 0; }
+// Recargar: tarda 2 segundos y pasa balas del repuesto al cargador.
+function reload() {
+  const now = performance.now();
+  if (reloadPending || ammo >= MAG || reserve <= 0) return;
+  reloadPending = true; reloadUntil = now + RELOAD_MS; beep(300, 0.2, 'sine', 0.1);
+}
+function tickReload(now) {
+  if (reloadPending && now >= reloadUntil) {
+    const take = Math.min(MAG - ammo, reserve); ammo += take; reserve -= take; reloadPending = false;
+    beep(700, 0.06, 'square', 0.08);
+  }
+}
+
 async function fire() {
   if (!$('game').classList.contains('on') || state.winner) return;
   const now = performance.now(), p = me();
   if (p && !p.alive) return;
   if (now < reloadUntil) return;
   if (now < healUntil) { showToast('Curándote… no podés disparar'); return; }
-  if (ammo <= 0) { reloadUntil = now + RELOAD_MS; ammo = MAG; return; }
+  if (ammo <= 0) { if (reserve > 0) reload(); else { showToast('Sin balas: buscá un airdrop'); beep(200, 0.1, 'square', 0.08); } return; }
   ammo--; flashUntil = now + 90; shotAt = now;
   beep(1200, 0.08);
-  if (ammo === 0) { reloadUntil = now + RELOAD_MS; ammo = MAG; beep(300, 0.2, 'sine', 0.1); }
+  if (ammo === 0 && reserve > 0) reload();
   let c = null;
-  if (mode === 'persona') {
+  if (laserOn()) {
+    c = laser.color;
+    if (laser.who === '¿?') showToast('No sé quién es');
+  } else if (mode === 'persona') {
     if (performance.now() - peopleAt < 400 && aimTarget) c = aimTarget.color;
     else if (aimLabel === '¿?') showToast('No sé quién es');
   } else {
@@ -544,13 +771,15 @@ async function fire() {
 // Disparo: tocar la pantalla, cualquier tecla o botón del control.
 $('cv').addEventListener('pointerdown', (e) => {
   e.preventDefault();
-  if (e.pointerType !== 'mouse' && medkitBtnHit(e.clientX, e.clientY)) useMedkit(); else fire();
+  if (e.pointerType !== 'mouse' && medkitBtnHit(e.clientX, e.clientY)) useMedkit();
+  else if (e.pointerType !== 'mouse' && medkitBtnHit(e.clientX, e.clientY, true)) reload();
+  else fire();
 });
 // Botón ✚ en la pantalla (abajo a la izquierda de cada ojo)
-function medkitBtnRect(x, w, h) { const u = Math.min(w, h), r = u * 0.075; return { x: x + u * 0.05 + r, y: h - u * 0.05 - r, r }; }
-function medkitBtnHit(px, py) {
+function medkitBtnRect(x, w, h, reloadBtn) { const u = Math.min(w, h), r = u * 0.075; return { x: x + u * 0.05 + r, y: h - u * 0.05 - r - (reloadBtn ? r * 2.5 : 0), r }; }
+function medkitBtnHit(px, py, reloadBtn) {
   const W = innerWidth, H = innerHeight, eyes = vr ? [[0, W / 2], [W / 2, W / 2]] : [[0, W]];
-  return eyes.some(([x, w]) => { const b = medkitBtnRect(x, w, H); return Math.hypot(px - b.x, py - b.y) < b.r * 1.3; });
+  return eyes.some(([x, w]) => { const b = medkitBtnRect(x, w, H, reloadBtn); return Math.hypot(px - b.x, py - b.y) < b.r * 1.2; });
 }
 // Si el mando está en "modo mouse", moverlo corre la mira.
 $('cv').addEventListener('pointermove', (e) => {
@@ -559,8 +788,56 @@ $('cv').addEventListener('pointermove', (e) => {
   moveAim((e.movementX || 0) / ew, (e.movementY || 0) / innerHeight);
 });
 const keyAim = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+// ---------- Botones configurables ----------
+// Cada botón se guarda como "pad:3" (botón 3 del mando) o "key:Enter" (si el mando manda teclas).
+let binds = store.get('lvr_binds', {});   // { fire: 'pad:7', heal: 'pad:1' }
+const bindName = (b) => !b ? '—' : b.startsWith('pad:') ? `botón ${b.slice(4)}` : `tecla ${b.slice(4)}`;
+function actionFor(code) {
+  if (binds.reload === code) return 'reload';
+  if (binds.heal === code) return 'heal';
+  if (binds.fire === code) return 'fire';
+  if (binds.heal || binds.fire || binds.reload) return 'fire';      // con botones configurados, los demás también disparan
+  return null;                                        // sin configurar: se usa lo de fábrica
+}
+let padStep = null;
+function padUI() {
+  $('padStep').textContent = padStep === 'fire' ? 'Apretá el botón para DISPARAR' : padStep === 'heal' ? 'Apretá el botón para CURARTE (botiquín)' : padStep === 'reload' ? 'Apretá el botón para RECARGAR' : '¡Listo!';
+  $('padSummary').innerHTML = `Disparar: <b>${bindName(binds.fire)}</b> · Curarte: <b>${bindName(binds.heal)}</b> · Recargar: <b>${bindName(binds.reload)}</b>`;
+}
+function learn(code) {
+  if (!$('pad').classList.contains('on') || !padStep) return;
+  $('padSeen').textContent = `Recibí: ${bindName(code)}`;
+  const used = Object.entries(binds).find(([k, v]) => v === code && k !== padStep);
+  if (used && padStep !== 'fire') { $('padSeen').textContent = 'Ese botón ya lo usaste. Apretá otro.'; return; }
+  if (padStep === 'fire') binds = {};
+  binds[padStep] = code; store.set('lvr_binds', binds);
+  padStep = padStep === 'fire' ? 'heal' : padStep === 'heal' ? 'reload' : null;
+  try { navigator.vibrate(60); } catch {}
+  padUI();
+}
+let learnPrev = {};
+function learnLoop() {
+  if (!$('pad').classList.contains('on')) return;
+  for (const gp of (navigator.getGamepads ? navigator.getGamepads() : [])) {
+    if (!gp) continue;
+    if ($('padSeen').textContent === 'Esperando el mando…') $('padSeen').textContent = 'Mando conectado ✔';
+    gp.buttons.forEach((b, i) => { const k = gp.index + ':' + i; if (b.pressed && !learnPrev[k]) learn('pad:' + i); learnPrev[k] = b.pressed; });
+  }
+  requestAnimationFrame(learnLoop);
+}
+$('goPad').onclick = () => { show('pad'); padStep = 'fire'; $('padSeen').textContent = 'Esperando el mando…'; padUI(); learnPrev = {}; requestAnimationFrame(learnLoop); };
+$('padRedo').onclick = () => { binds = {}; store.set('lvr_binds', binds); padStep = 'fire'; padUI(); };
+$('padDone').onclick = () => { padStep = null; show('start'); };
+
 window.addEventListener('keydown', (e) => {
+  if ($('pad').classList.contains('on')) {
+    if (e.repeat || keyAim[e.key]) return;
+    e.preventDefault(); learn('key:' + e.key); return;
+  }
   if (!$('game').classList.contains('on')) return;
+  const act = actionFor('key:' + e.key);
+  if (act && !e.repeat) { e.preventDefault(); act === 'heal' ? useMedkit() : act === 'reload' ? reload() : fire(); return; }
+  if (!e.repeat && (e.key === 'r' || e.key === 'R')) { e.preventDefault(); reload(); return; }
   if (keyAim[e.key]) { e.preventDefault(); moveAim(keyAim[e.key][0] * 0.04, keyAim[e.key][1] * 0.04); return; }
   if (e.repeat) return;
   e.preventDefault();
@@ -583,7 +860,13 @@ function pollPads() {
     gp.buttons.forEach((b, i) => {
       const k = gp.index + ':' + i;
       if (b.pressed && !padPrev[k]) {
-        if ([1, 2, 3].includes(i)) useMedkit();
+        const code = 'pad:' + i, aimBtn = [10, 11, 12, 13, 14, 15].includes(i);
+        if (binds.reload === code) reload();
+        else if (binds.heal === code) useMedkit();
+        else if (binds.fire === code) fire();
+        else if (aimBtn) {}                                   // cruceta y joystick: solo apuntan
+        else if (binds.fire || binds.heal || binds.reload) fire();            // con botones configurados, los demás disparan
+        else if ([1, 2, 3].includes(i)) useMedkit();
         else if (![10, 11, 12, 13, 14, 15].includes(i)) fire();
       }
       padPrev[k] = b.pressed;
@@ -636,6 +919,31 @@ function drawEye(x, w, h) {
   const target = detectCache;
   const box = vw ? 0.12 * Math.min(vw, vh) * Math.max(w / vw, h / vh) : u * 0.12;
   const ax = cx + aimOff.x * w, ay = cy + aimOff.y * h;
+  if (x === 0) {
+    let lp = null;
+    if (laserOn() && laser.end && vw) { const sc = Math.max(w / vw, h / vh); lp = { x: x + (w - vw * sc) / 2 + laser.end.x * sc, y: (h - vh * sc) / 2 + laser.end.y * sc }; }
+    drawDrop(x, w, h, u, vw, vh, laserOn() ? -1e4 : ax, laserOn() ? -1e4 : ay, lp);
+  }
+  if (laserOn() && vw) {
+    // Rayo láser que sale de la punta del mando real
+    const sc = Math.max(w / vw, h / vh), ox = x + (w - vw * sc) / 2, oy = (h - vh * sc) / 2;
+    const P = (q) => ({ x: ox + q.x * sc, y: oy + q.y * sc });
+    const a = P(laser.ap);
+    let e;
+    if (laser.end) e = P(laser.end);
+    else { const b = P({ x: laser.b.x * vw / LW, y: laser.b.y * vh / LH }), d = Math.hypot(a.x - b.x, a.y - b.y) || 1; e = { x: a.x + (a.x - b.x) / d * w * 2, y: a.y + (a.y - b.y) / d * w * 2 }; }
+    const col = target === 'persona' ? '#ff3344' : target ? COLORS[target].css : COLORS[myColor].css;
+    ctx.save(); ctx.lineCap = 'round'; ctx.shadowColor = col; ctx.shadowBlur = u * 0.03;
+    ctx.globalAlpha = now < flashUntil ? 1 : 0.55; ctx.strokeStyle = col; ctx.lineWidth = u * (now < flashUntil ? 0.014 : 0.006);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(e.x, e.y); ctx.stroke();
+    ctx.globalAlpha = 1; ctx.fillStyle = target ? col : '#fff';
+    if (laser.end) { ctx.beginPath(); ctx.arc(e.x, e.y, u * (target ? 0.022 : 0.012), 0, 7); ctx.fill(); }
+    ctx.restore();
+  } else {
+  if (laserMode) {
+    ctx.textAlign = 'center'; ctx.font = `700 ${u * 0.04}px system-ui`; ctx.fillStyle = '#ffd400';
+    ctx.fillText('No veo el mando: ponelo adelante de la cámara', cx, h * 0.18);
+  }
   drawGun(x, w, h, u, ax, ay, now);
   {
   const cx = ax, cy = ay;
@@ -647,6 +955,7 @@ function drawEye(x, w, h) {
   ctx.moveTo(cx, cy - box); ctx.lineTo(cx, cy - box * 0.6); ctx.moveTo(cx, cy + box * 0.6); ctx.lineTo(cx, cy + box);
   ctx.stroke();
   if (now < flashUntil) { ctx.fillStyle = 'rgba(255,240,150,.5)'; ctx.beginPath(); ctx.arc(cx, cy, box * 0.4, 0, 7); ctx.fill(); }
+  }
   }
 
   // Vida y balas
@@ -667,6 +976,19 @@ function drawEye(x, w, h) {
   ctx.globalAlpha = 1; ctx.font = `800 ${u * 0.04}px system-ui`; ctx.fillStyle = '#fff'; ctx.textAlign = 'left';
   ctx.fillText(`x${kits ?? 0}`, mb.x + mb.r * 1.15, mb.y + u * 0.014);
 
+  // Botón de recargar (arriba del botiquín)
+  const rb = medkitBtnRect(x, w, h, true);
+  ctx.globalAlpha = reserve > 0 && ammo < MAG ? 1 : 0.4;
+  ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.beginPath(); ctx.arc(rb.x, rb.y, rb.r, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#1b1f27'; ctx.lineWidth = rb.r * 0.16; ctx.beginPath(); ctx.arc(rb.x, rb.y, rb.r * 0.45, -0.3, Math.PI * 1.45); ctx.stroke();
+  ctx.fillStyle = '#1b1f27'; ctx.beginPath(); const tx = rb.x + rb.r * 0.43, ty = rb.y - rb.r * 0.16;
+  ctx.moveTo(tx - rb.r * 0.2, ty); ctx.lineTo(tx + rb.r * 0.2, ty); ctx.lineTo(tx, ty + rb.r * 0.25); ctx.fill();
+  ctx.globalAlpha = 1;
+  if (reloadPending) {
+    const k = 1 - Math.max(0, reloadUntil - now) / RELOAD_MS;
+    ctx.strokeStyle = '#ffd400'; ctx.lineWidth = rb.r * 0.18; ctx.beginPath(); ctx.arc(rb.x, rb.y, rb.r * 1.08, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2); ctx.stroke();
+  }
+
   // Curándose: barra de progreso de 5 segundos
   if (now < healUntil) {
     const k = Math.min(1, (now - healStart) / (healUntil - healStart)), hw = w * 0.4, hh = u * 0.03, hy = cy + u * 0.2;
@@ -677,7 +999,7 @@ function drawEye(x, w, h) {
     ctx.fillText(`Curando… ${Math.ceil((healUntil - now) / 1000)}`, cx, hy - u * 0.015);
   }
   ctx.font = `700 ${u * 0.045}px system-ui`; ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
-  ctx.fillText(now < reloadUntil ? 'RECARGANDO…' : `${ammo}/${MAG}`, cx, h - pad - bh - u * 0.02);
+  ctx.fillText(reloadPending ? 'RECARGANDO…' : `${ammo}/${MAG}  ·  ${reserve}`, cx, h - pad - bh - u * 0.02);
 
   // Marcador
   ctx.textAlign = 'left'; ctx.font = `700 ${u * 0.04}px system-ui`;
@@ -761,6 +1083,10 @@ function loop(t) {
     detectPeople($('video'));
     detectCache = (performance.now() - peopleAt < 400 && aimTarget) ? 'persona' : null;
   } else if (t - lastDetect > 120) { detectCache = detectColor($('video')); if (detectCache === myColor || (detectCache && !byColor(detectCache))) detectCache = null; lastDetect = t; }
+  if (laserMode && t - lastLaser > 45) { trackLaser($('video')); lastLaser = t; }
+  tickReload(t);
+  tickDrop(Math.min(100, t - (lastDropT || t))); lastDropT = t;
+  if (laserOn()) detectCache = laser.color ? (mode === 'persona' ? 'persona' : laser.color) : null;
   const W = cv.width, H = cv.height;
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
   if (vr) {

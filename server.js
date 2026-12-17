@@ -13,17 +13,19 @@ const GOAL = 10;          // puntos para ganar
 const MAX_PLAYERS = 6;
 const MEDKITS = 3;        // botiquines por vida
 const HEAL_MS = 5000;     // lo que tarda un botiquín en curar
+const DROP_EVERY = [40000, 80000]; // cada cuánto cae un airdrop (al azar entre estos valores)
+const DROP_LIFE = 35000;  // cuánto dura en el piso antes de desaparecer
 
 const rooms = new Map();
 
 function getRoom(code) {
-  if (!rooms.has(code)) rooms.set(code, { players: new Map(), clients: new Set(), winner: null });
+  if (!rooms.has(code)) rooms.set(code, { players: new Map(), clients: new Set(), winner: null, drop: null, nextDrop: Date.now() + 20000 });
   return rooms.get(code);
 }
 
 function publicState(r) {
   return {
-    goal: GOAL, maxHp: MAX_HP,
+    goal: GOAL, maxHp: MAX_HP, drop: r.drop,
     winner: r.winner,
     players: [...r.players.values()].map(p => ({
       id: p.id, name: p.name, color: p.color, hp: p.hp, score: p.score,
@@ -177,6 +179,18 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { ok: true });
   }
 
+  if (req.method === 'POST' && url.pathname === '/grab') {
+    const b = await readBody(req);
+    const r = rooms.get(clean(b.room, 20).toLowerCase());
+    if (!r) return json(res, 404, { error: 'No existe la sala.' });
+    const p = r.players.get(clean(b.id, 40));
+    if (!p || !p.alive || !r.drop || r.drop.id !== b.drop) return json(res, 200, { ok: false });
+    r.drop = null;
+    r.nextDrop = Date.now() + rand(DROP_EVERY);
+    broadcast(r, { type: 'grab', to: p.id, name: p.name });
+    return json(res, 200, { ok: true });
+  }
+
   if (req.method === 'POST' && url.pathname === '/reset') {
     const b = await readBody(req);
     const r = rooms.get(clean(b.room, 20).toLowerCase());
@@ -189,5 +203,20 @@ const server = http.createServer(async (req, res) => {
 
   res.writeHead(404); res.end('No encontrado');
 });
+
+// Airdrops: cae una caja en una dirección al azar (rumbo de brújula) cada tanto.
+const rand = ([a, b]) => a + Math.random() * (b - a);
+setInterval(() => {
+  const now = Date.now();
+  for (const r of rooms.values()) {
+    const online = [...r.players.values()].filter(p => p.online).length;
+    if (r.drop && now > r.drop.until) { r.drop = null; r.nextDrop = now + rand(DROP_EVERY); broadcast(r, { type: 'dropgone' }); }
+    if (!r.drop && !r.winner && online >= 1 && now > r.nextDrop) {
+      r.drop = { id: Math.random().toString(36).slice(2, 8), bearing: Math.round(Math.random() * 360), at: now, until: now + DROP_LIFE,
+        sx: 0.15 + Math.random() * 0.7 };   // posición en pantalla para celulares sin brújula
+      broadcast(r, { type: 'drop' });
+    }
+  }
+}, 1000);
 
 server.listen(PORT, () => console.log(`Laser VR escuchando en el puerto ${PORT}`));
